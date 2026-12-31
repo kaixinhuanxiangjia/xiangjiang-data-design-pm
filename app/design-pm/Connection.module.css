@@ -1,0 +1,105 @@
+.panel,
+.stack {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.panel {
+  width: 100%;
+  margin: 0;
+  padding: 14px 0 0;
+  border: 0;
+  background: #fff;
+  color: #20202a;
+  font: 400 13px/1.55 "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.panel label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.panel input,
+.panel select,
+.panel button {
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px;
+  color: inherit;
+  border: 1px solid #dedee5;
+  background: #fff;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.panel input,
+.panel select {
+  width: 100%;
+  height: 36px;
+  font-weight: 400;
+}
+
+.panel :is(input, select, button):focus-visible {
+  outline: 2px solid #4830ff;
+  outline-offset: 1px;
+}
+
+.panel button {
+  flex: none;
+  cursor: pointer;
+  padding-block: 5px;
+}
+
+.panel button:hover:enabled {
+  border-color: #4830ff;
+  color: #4830ff;
+}
+
+.panel button.primary {
+  background: #4830ff;
+  color: #fff;
+  border-color: #4830ff;
+}
+
+.panel button.primary:hover:enabled {
+  color: #fff;
+  background: #3521c7;
+}
+
+.panel :is(input, select, button):disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.row strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.panel p {
+  margin: 0;
+  color: #646472;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.panel .ready {
+  color: #4830ff;
+}
+
+.panel .error {
+  color: #ad3222;
+}

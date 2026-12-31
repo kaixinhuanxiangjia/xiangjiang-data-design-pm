@@ -164,6 +164,7 @@ export default function Home() {
           <a href="#agents">Agent 与指标</a>
           <a href="#case">大王山示例</a>
           <a href="#limits">局限</a>
+          <Link href="/design-pm">设计 PM</Link>
           <Link href="/agent-studio">训练台</Link>
           <a className="hp-btn hp-primary" href="/atlas">进入地图</a>
         </span>

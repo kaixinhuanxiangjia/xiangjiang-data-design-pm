@@ -18,6 +18,7 @@ import {
 import * as store from "@/src/atlas/store";
 import { planAnalysis } from "@/src/atlas/analysis";
 import { planDesign } from "@/src/atlas/design";
+import { pmContext, runPM } from "@/src/design-pm/server";
 
 export const runtime = "nodejs";
 const personal = personalSchema.refine(
@@ -25,6 +26,11 @@ const personal = personalSchema.refine(
 );
 const question = z.string().trim().min(1).max(480),
   id = z.string().uuid();
+const pmInput = {
+  question,
+  clarification: z.string().trim().max(480),
+  includeExamples: z.boolean(),
+};
 const scope = {
   question,
   places: z.array(z.string().trim().min(1).max(30)).max(11),
@@ -50,6 +56,8 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("public") }),
   z.object({ action: z.literal("open"), id }),
   z.object({ action: z.literal("search"), ...scope }),
+  z.object({ action: z.literal("pm-sources"), ...pmInput }),
+  z.object({ action: z.literal("design-pm"), ...pmInput, personal }),
   z.object({ action: z.literal("mine") }),
   z.object({ action: z.literal("tasks") }),
   z.object({
@@ -140,6 +148,8 @@ export async function POST(req: Request) {
   if (input.action === "public") return json({ items: store.list() });
   if (input.action === "search")
     return json({ parts: lookup(published(), input) });
+  if (input.action === "pm-sources")
+    return json({ context: pmContext(input) });
   if (input.action === "open") {
     const entry = store.read(input.id, account?.id);
     return entry ? json(entry) : fail("研究未公开或已移除", 404);
@@ -169,9 +179,11 @@ export async function POST(req: Request) {
   const key = input.personal?.key;
   if (
     key &&
-    [input.question, ...("places" in input ? input.places : [])].some((s) =>
-      s.includes(key),
-    )
+    [
+      input.question,
+      ...("places" in input ? input.places : []),
+      ...("clarification" in input ? [input.clarification] : []),
+    ].some((s) => s.includes(key))
   )
     return fail("请勿将密钥写入研究问题");
   if (input.action === "design") {
@@ -218,8 +230,6 @@ export async function POST(req: Request) {
       active.delete(owner);
     }
   }
-  const routed = schedule(published(), input);
-  const { question: query, role, places, personal: profile } = input;
   active.add(owner);
   const abort = new AbortController();
   const signal = AbortSignal.any([req.signal, abort.signal]);
@@ -231,6 +241,12 @@ export async function POST(req: Request) {
           controller.enqueue(encoder.encode(JSON.stringify(data) + "\n"));
       };
       try {
+        if (input.action === "design-pm") {
+          await runPM(input, signal, send);
+          return;
+        }
+        const routed = schedule(published(), input);
+        const { question: query, role, places, personal: profile } = input;
         send({
           plan: routed.plan.map(({ id, name, version, reason }) => ({
             id,
