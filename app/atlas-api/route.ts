@@ -18,7 +18,8 @@ import {
 import * as store from "@/src/atlas/store";
 import { planAnalysis, proposeMethod } from "@/src/atlas/analysis";
 import { planDesign } from "@/src/atlas/design";
-import { pmContext, runPM } from "@/src/design-pm/server";
+import { prepareContext, runPM } from "@/src/design-pm/server";
+import { localModel } from "@/src/design-pm/local";
 
 export const runtime = "nodejs";
 const personal = personalSchema.refine(
@@ -131,15 +132,20 @@ export async function POST(req: Request) {
     "local";
   if (limited(ip, 120)) return fail("操作频繁，请稍后再试", 429);
   const raw = await req.json().catch(() => null);
-  const parsed = command.safeParse(raw);
+  const machine = localModel(req.headers);
+  const local = raw?.action === "pm-local" && machine;
+  const parsed = command.safeParse(local
+    ? { ...raw, action: "design-pm", personal: local }
+    : raw);
   if (!parsed.success)
     return fail("请检查问题、地点及模型配置，使用服务商提供的完整模型 ID");
   const input = parsed.data;
-  const account = store.reader(req);
+  const account = local ? { id: "pm-loopback", name: "本机" } : store.reader(req);
   if (input.action === "init")
     return json({
       account,
       team: !!identity(req),
+      pmLocal: Boolean(machine),
       providers,
       tasks: store.tasks,
     });
@@ -156,12 +162,12 @@ export async function POST(req: Request) {
   if (input.action === "search")
     return json({ parts: lookup(published(), input) });
   if (input.action === "pm-sources")
-    return json({ context: pmContext(input) });
+    return json({ context: await prepareContext(input, req.signal) });
   if (input.action === "open") {
     const entry = store.read(input.id, account?.id);
     return entry ? json(entry) : fail("研究未公开或已移除", 404);
   }
-  if (!account || raw.account !== account.id)
+  if (!account || (!local && raw.account !== account.id))
     return fail("请重新登录后操作", 401);
   const owner = account.id;
   if (input.action === "models") {

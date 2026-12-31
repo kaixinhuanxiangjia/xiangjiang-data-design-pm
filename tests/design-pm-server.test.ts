@@ -56,6 +56,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("改问另一座山时，原题仅保留在记录中，原山材料不参与推演", () => {
+  const context=pmContext({question:"岳麓山与湘江如何联系起来？",
+    clarification:"改为黑麋峰的音乐节如何帮助村民增收？",includeExamples:true});
+  expect(context.question).toContain("岳麓山");
+  expect(context.sources.length).toBeGreaterThan(0);
+  expect(JSON.stringify(context.sources)).not.toContain("岳麓山");
+});
+
 it("游客只查选中的公开资料，排除草稿、旧版和异山，清理重复资料与不安全链接", async () => {
   const hit = { title: "养老站", body: "秀峰山社区养老服务", url: "https://example.com/news" };
   library.feedback = [

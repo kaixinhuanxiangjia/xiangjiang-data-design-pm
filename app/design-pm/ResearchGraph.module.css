@@ -1,0 +1,287 @@
+.root {
+  --paper: #fafafc;
+  --accent: #4830ff;
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  color: #191a22;
+  background-color: var(--paper);
+  background-image: radial-gradient(#dadce5 .75px, transparent .95px);
+  background-size: 22px 22px;
+  background-position: center;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+.root [data-tone="ink"] {
+  --ink: #434d63;
+  --tint: #fff;
+  --stroke: #c9cedb;
+  --wire: #71809d;
+}
+.root [data-tone="violet"] {
+  --ink: #5035cb;
+  --tint: #f7f5ff;
+  --stroke: #b2a4fb;
+  --wire: #846aea;
+}
+.root [data-tone="teal"] {
+  --ink: #006f65;
+  --tint: #f1faf8;
+  --stroke: #84c8bc;
+  --wire: #178e7d;
+}
+.root [data-tone="amber"] {
+  --ink: #94530b;
+  --tint: #fffaef;
+  --stroke: #e3bb7e;
+  --wire: #b6741f;
+}
+
+.surface {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.root .surface:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.surface:active { cursor: grabbing }
+.plane {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.plane[data-auto] { transition: transform .36s cubic-bezier(.2,.7,.2,1) }
+.lines {
+  overflow: visible;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.lines path {
+  stroke: var(--wire);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-dasharray: 3.5 5;
+  fill: none;
+}
+.lines circle { fill: var(--wire) }
+.lines text {
+  text-anchor: middle;
+  fill: var(--ink);
+  stroke: var(--paper);
+  paint-order: stroke;
+  stroke-linejoin: round;
+  stroke-width: 7px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.lines [data-emphasis] path { stroke-width: 1.85 }
+.lines [data-flow] path {
+  stroke-width: 2;
+  animation: flow .8s linear infinite;
+}
+@keyframes flow { to { stroke-dashoffset: -17 } }
+
+.root .card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0;
+  padding: 15px 16px;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  background: var(--tint);
+  color: #191a22;
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 2px 4px #1c223405;
+  animation: appear .32s cubic-bezier(.19,.8,.3,1) both;
+  transition: box-shadow .18s, border-color .18s;
+}
+.card > * { pointer-events: none }
+.root .card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px #4830ff1a, 0 4px 16px #3731760a;
+}
+.root .card[data-busy] { border-color: var(--wire) }
+.root .card:focus-visible,
+.controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.head, .head small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.head {
+  flex: none;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+.head span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.head small {
+  flex: none;
+  margin-left: auto;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.head svg { flex: none }
+.card strong, .excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.card strong {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  flex: none;
+}
+.excerpt {
+  -webkit-line-clamp: 3;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #434654;
+  animation: enter .25s ease-out;
+}
+.root .card[data-small] {
+  flex-direction: row;
+  align-items: center;
+}
+.card[data-small] .head small { display: none }
+.card[data-small] strong {
+  margin-left: auto;
+  flex: 0 1 auto;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+  font-size: 13px;
+  color: #5a5e72;
+  font-weight: 400;
+}
+.spin { animation: spin 1s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
+@keyframes appear {
+  from { transform: translateX(-14px); opacity: 0 }
+  to { transform: translateX(0); opacity: 1 }
+}
+@keyframes enter {
+  from { transform: translateY(4px); opacity: 0 }
+  to { transform: translateY(0); opacity: 1 }
+}
+
+.controls, .mini {
+  position: absolute;
+  bottom: 14px;
+  border: 1px solid #dbdde6;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 10px #1c23340a;
+}
+.controls {
+  display: flex;
+  left: 16px;
+  align-items: center;
+  padding: 2px;
+}
+.controls button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  cursor: pointer;
+  color: #373c4b;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  font-weight: 500;
+  line-height: 1;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.controls button:nth-child(2) { width: 50px }
+.controls button:last-child { margin-left: 6px }
+.controls button:last-child::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  height: 18px;
+  width: 1px;
+  background: #dfe1e9;
+}
+.controls button svg { width: 17px; height: 17px }
+.controls button:disabled { opacity: .4; cursor: default }
+.mini {
+  right: 16px;
+  width: 162px;
+  height: 68px;
+  padding: 6px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.mini path {
+  fill: none;
+  stroke: #8893a8;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.mini rect[data-tone] {
+  fill: var(--stroke);
+  stroke: var(--wire);
+  stroke-width: .8;
+  vector-effect: non-scaling-stroke;
+}
+.mini rect.lens {
+  stroke: var(--accent);
+  fill: #4830ff0d;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+@media (hover: hover) {
+  .root .card:hover {
+    border-color: var(--ink);
+    box-shadow: 0 4px 14px #1c233413;
+  }
+  .controls button:enabled:hover { color: var(--accent); background: #f2efff }
+}
+@container (max-width: 640px) {
+  .controls, .mini { bottom: 8px }
+  .controls { left: 8px }
+  .controls button { width: 40px; height: 40px }
+  .mini { right: 8px; width: min(34%, 130px); height: 52px; padding: 4px }
+}
+@container (max-width: 310px) {
+  .mini { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .root *, .root .card, .root .plane[data-auto], .root .lines [data-flow] path {
+    animation: none;
+    transition: none;
+  }
+}

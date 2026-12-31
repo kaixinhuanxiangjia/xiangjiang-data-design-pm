@@ -1,4 +1,8 @@
 import Link from "next/link";
+import Image from "next/image";
+import { headers } from "next/headers";
+import { localModel } from "@/src/design-pm/local";
+import HomeQuestion from "./HomeQuestion";
 import HomeTerrain from "./home-terrain";
 import "./home.css";
 
@@ -202,7 +206,8 @@ const features = [
   },
 ];
 
-export default function Home() {
+export default async function Home() {
+  const local = Boolean(localModel(await headers()));
   return (
     <main className="hp">
       <nav className="hp-nav">
@@ -221,12 +226,8 @@ export default function Home() {
         <div className="hp-hero-text">
           <p className="hp-kicker">湘江沿岸 11 座山 · 三维研究平台</p>
           <h1>提一个问题，<br />在山体上看到答案</h1>
-          <p className="hp-lead">在真实地形上提问。平台检索已发布资料，在地图上计算坡度和步行可达，生成可修改的方案。每个结论都附来源和数据缺口。</p>
-          <form className="hp-ask" action="/atlas" method="get">
-            <label htmlFor="hp-q" className="hp-sr">研究问题</label>
-            <input id="hp-q" name="q" required maxLength={480} placeholder="例如：大王山哪里适合轮椅使用者停留？" autoComplete="off" />
-            <button className="hp-btn hp-primary" type="submit">开始研究</button>
-          </form>
+          <p className="hp-lead">问现状，查资料直接答。做设计，研究图谱会展示设计 PM 如何选择方法、分派 AI 和审核成果。进入地图还可切回原有的空间分析。</p>
+          <HomeQuestion local={local} />
           <ul className="hp-examples" aria-label="示例问题">
             {examples.map((e) => (
               <li key={e.tag}>
@@ -244,7 +245,7 @@ export default function Home() {
 
       <section className="hp-section" id="how">
         <p className="hp-kicker">工作方式</p>
-        <h2>从提问到汇报，四步都在同一张地图上</h2>
+        <h2>地图原模式 · 从提问到汇报</h2>
         <ol className="hp-steps">
           {steps.map(([name, text, note], i) => (
             <li key={name}>
@@ -264,7 +265,7 @@ export default function Home() {
             </article>
           ))}
         </div>
-        <img className="hp-shot" src="/home/atlas.jpg" alt="湘江 2035 三维地图与研究报告界面" />
+        <Image className="hp-shot" src="/home/atlas.jpg" alt="湘江 2035 三维地图与研究报告界面" width={2400} height={1350} style={{height:"auto"}} unoptimized/>
       </section>
 
       <section className="hp-section hp-dark" id="case">

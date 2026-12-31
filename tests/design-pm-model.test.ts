@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { complete } from "@/src/agent-studio/model-service";
 import { createModel, PMFormatError } from "@/src/design-pm/model";
+import { library } from "@/src/design-pm/methods";
+import { run } from "@/src/design-pm/runner";
 import type { Context, Plan, Review, Task } from "@/src/design-pm/types";
 
 vi.mock("@/src/agent-studio/model-service", () => ({ complete: vi.fn() }));
@@ -133,4 +135,107 @@ it("skips quick answers without material and rejects ungrounded replies", async 
   expect(call).not.toHaveBeenCalled();
   reply({ ...review, cites: [], gaps: [], sections: [] });
   await expect(model.quick(context)).rejects.toThrow("缺少依据");
+});
+
+it("normalizes harmless model formatting without accepting ambiguous edges or new sources", async () => {
+  reply({ ...plan, tasks: [{ ...first, group: "研究类" }, { ...second, depends: ["0"] }] });
+  expect(await model.plan(context)).toEqual(plan);
+  reply({ ...paper, cites: [" [E1] ", "E1"] });
+  expect(await model.work(context, plan, 0, [])).toEqual(paper);
+  reply({ ...plan, tasks: [first, { ...second, depends: [null] }] });
+  await expect(model.plan(context)).rejects.toThrow(PMFormatError);
+  reply({ ...paper, cites: ["[E9]"] });
+  await expect(model.work(context, plan, 0, [])).rejects.toThrow("引用");
+  reply({ ...review, sections: [] });
+  await expect(model.review(context, plan, [paper, other], 0)).rejects.toThrow("成果正文");
+});
+
+it("passes a PM reframe and its rationale to both the extra agent and the final reviewer", async () => {
+  const reframe = "哪些历史线索适合居民在山脚阅读？";
+  const onUsage = vi.fn();
+  const revision = { reframe, originalQuestion: plan.question, reason: dispatch.reason, decision: review.decision };
+  const replies = [plan, paper, other, { ...review, sections: [], dispatch: { ...dispatch, reframe } }, paper, review];
+  replies.forEach((item, i) => call.mockResolvedValueOnce({ answer: JSON.stringify(item), tokens: 10 + i }));
+  await run(context, createModel(settings, signal, onUsage), signal, () => {});
+  expect(call).toHaveBeenCalledTimes(6);
+  expect(onUsage.mock.calls).toEqual([[10], [11], [12], [13], [14], [15]]);
+  const inputs = call.mock.calls.map(([, , input]) => JSON.parse(input));
+  expect(call.mock.calls[0][1]).toContain("frame.methods");
+  expect(inputs[0].frame.methods).toEqual(context.frame.methods);
+  expect(inputs[1].problem).toBe(plan.question);
+  expect(inputs[4]).toMatchObject({
+    question: context.question, problem: reframe, revision, results: [{ role: first.role, paper }],
+  });
+  expect(inputs[5]).toMatchObject({ question: context.question, plan: { question: reframe }, round: 1, revision });
+});
+
+it("records usage even for a rejected answer and leaves missing usage unknown", async () => {
+  const onUsage = vi.fn();
+  const measured = createModel(settings, signal, onUsage);
+  call.mockResolvedValueOnce({ answer: "{", tokens: 73 });
+  await expect(measured.plan(context)).rejects.toThrow(PMFormatError);
+  call.mockResolvedValueOnce({ answer: JSON.stringify(plan), tokens: undefined });
+  await measured.plan(context);
+  expect(onUsage.mock.calls).toEqual([[73]]);
+});
+
+it("supplies only the recommended design operations when the PM plans", async () => {
+  const { name, why, how, output, stop } = library.journey;
+  const ctx = { ...context, frame: { ...context.frame, methods: [{ name, why }] } };
+  reply(plan);
+  reply(paper);
+  reply(review);
+  await model.plan(ctx);
+  await model.work(ctx, plan, 0, []);
+  await model.review(ctx, plan, [paper, other], 0);
+  const inputs = call.mock.calls.map(([, , body]) => JSON.parse(body));
+  expect(inputs[0].methodGuide).toEqual([{ name, how, output, stop }]);
+  expect(inputs[1]).not.toHaveProperty("methodGuide");
+  expect(inputs[2]).not.toHaveProperty("methodGuide");
+});
+
+it("opts PM into JSON mode only for the official DeepSeek endpoint", async () => {
+  const { messageBody } = await vi.importActual<typeof import("@/src/agent-studio/model-service")>(
+    "@/src/agent-studio/model-service",
+  );
+  reply(paper);
+  await model.work(context, plan, 0, []);
+  const [profile, system, input, , mode] = call.mock.calls[0];
+  expect(mode).toBe("deepseek-json");
+  expect(system).toContain("一个完整的字符串");
+  expect(messageBody(profile, system, input, mode).response_format).toEqual({ type: "json_object" });
+  expect(messageBody(profile, system, input)).not.toHaveProperty("response_format");
+  expect(messageBody({ ...profile, endpoint: "https://example.org" }, system, input, mode))
+    .not.toHaveProperty("response_format");
+});
+
+it("derives citations from the response when the model omits a redundant list", async () => {
+  reply({text: paper.text});
+  expect(await model.work(context,plan,0,[])).toEqual(paper);
+  reply({ ...review, cites: undefined });
+  expect(await model.review(context,plan,[paper,other],0)).toEqual(review);
+  reply({text: "推演 [E7]"});
+  await expect(model.work(context,plan,0,[])).rejects.toThrow("引用");
+});
+
+it("flattens only explicit text lists and bracketed evidence IDs", async () => {
+  const sources = [...context.sources, { ...context.sources[0], id: "E2" }];
+  const lines = ["历史视角[E1]。", "现场局限[E2]。"];
+  for (const cites of ["【E1、E2】", ["（E1）", "[E2]"], ["[E1][E2]"]]) {
+    reply({ text: lines, cites });
+    expect(await model.work({ ...context, sources }, plan, 0, []))
+      .toEqual({ text: lines.join("\n"), cites: ["E1", "E2"] });
+  }
+  for (const cites of ["[E1,E99]", ["E1", 9], "[E1-E9]", ["E1", "private"]]) {
+    reply({ text: "旧志[E1]", cites });
+    await expect(model.work(context, plan, 0, [])).rejects.toThrow(PMFormatError);
+  }
+});
+
+it("diagnoses invalid structures using only schema field names and error codes", async () => {
+  reply({ text: [{ private: "confidential" }], cites: [], confidential: "private" });
+  const error = await model.work(context, plan, 0, []).catch((e: Error) => e.message);
+  expect(error).toContain("工作稿.text invalid_union");
+  expect(error).toContain("工作稿 unrecognized_keys");
+  expect(error).not.toMatch(/private|confidential/);
 });

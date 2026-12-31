@@ -20,26 +20,34 @@ export type Plan = {
 };
 export type Evidence = {id: string; title: string; url: string; excerpt: string; direction: string};
 export type Paper = { text: string; cites: string[] };
+export type Revision = {
+  originalQuestion: string;
+  decision: string;
+  reason: string;
+  reframe?: string;
+};
 export type Review = {
   decision: string; title: string; answer: string;
   sections: { name: string; text: string }[];
   gaps: string[]; cites: string[];
-  dispatch?: Task & {reason:string};
+  dispatch?: Task & {reason:string; reframe?: string};
 };
 export type Context = {
   question: string; clarification: string; frame: Frame; sources: Evidence[];
+  sourceNote?: string;
 };
 export type Example = {
   id:string; name:string; question:string; clarification:string;
   sources:Evidence[]; plan:Plan; papers:Paper[]; review: Review;
-  extra?: {task:Task; reason:string; decision:string; paper:Paper};
+  extra?: {task:Task; reason:string; decision:string; paper:Paper; reframe?: string};
 };
 export type PMEvent =
   | {type:"context"; context:Context}
+  | {type:"usage"; tokens:number}
   | {type:"plan"; plan:Plan}
   | {type:"start"; index:number}
   | {type:"paper"; index:number; paper:Paper}
   | {type:"reviewing"}
-  | {type:"dispatch"; task:Task; reason:string; decision:string}
+  | {type:"dispatch"; task:Task; reason:string; decision:string; reframe?: string}
   | {type:"done"; review:Review}
   | {type:"error"; message:string};

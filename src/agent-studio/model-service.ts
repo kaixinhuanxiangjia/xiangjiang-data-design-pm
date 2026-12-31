@@ -185,7 +185,7 @@ export async function listModels(p: Connection, signal: AbortSignal) {
 export const reasoning = (p: Personal) =>
   (p.endpoint === "https://api.openai.com/v1" && /^(o\d|gpt-[5-9])/i.test(p.model)) ||
   (p.endpoint === "https://api.deepseek.com" && p.options?.thinking !== "disabled");
-export function messageBody(p: Personal, system: string, user: string) {
+export function messageBody(p: Personal, system: string, user: string, mode?: "deepseek-json") {
   const anthropic = (p.format ?? protocol(p.endpoint)) === "anthropic";
   const o = p.options ?? {};
   const message = { role: "user", content: user };
@@ -197,6 +197,9 @@ export function messageBody(p: Personal, system: string, user: string) {
       : { messages: [{ role: "system", content: system }, message] }),
     temperature: o.temperature,
     top_p: o.topP,
+    ...(mode === "deepseek-json" && !anthropic && p.endpoint === "https://api.deepseek.com"
+      ? { response_format: { type: "json_object" } }
+      : {}),
     ...(p.endpoint === "https://api.openai.com/v1"
       ? { max_completion_tokens: reasoning(p) ? Math.min(32768, cap + 25000) : cap }
       : { max_tokens: reasoning(p) ? Math.min(32768, cap + 25000) : cap }),
@@ -210,13 +213,14 @@ export async function complete(
   system: string,
   user: string,
   signal: AbortSignal,
+  mode?: "deepseek-json",
 ) {
   const anthropic = (p.format ?? protocol(p.endpoint)) === "anthropic";
   const result = await call(
     p,
     anthropic ? "/messages" : "/chat/completions",
     signal,
-    messageBody(p, system, user),
+    messageBody(p, system, user, mode),
     p.options?.timeout ?? 90,
   );
   const answer =

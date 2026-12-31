@@ -98,6 +98,31 @@ it("rejects a second dispatch without launching further work", async () => {
   expect(events.at(-1)?.type).toBe("reviewing");
 });
 
+it("bounds the largest plan to nine model calls even when the PM reframes the question", async () => {
+  const example = structuredClone(heimifeng);
+  const reframe = "什么用工条件才会带来净增收？";
+  example.extra!.reframe = reframe;
+  while (example.plan.tasks.length < 5) {
+    example.plan.tasks.push({ ...example.plan.tasks[0], role: "核对 " + example.plan.tasks.length });
+    example.papers.push(example.papers[0]);
+  }
+  const { ctx, model, signal, emit, events } = setup(example);
+  const plan = vi.spyOn(model, "plan");
+  const work = vi.spyOn(model, "work");
+  const review = vi.spyOn(model, "review");
+  await run(ctx, model, signal, emit);
+  expect(plan).toHaveBeenCalledTimes(1);
+  expect(work).toHaveBeenCalledTimes(6);
+  expect(review).toHaveBeenCalledTimes(2);
+  expect(events.filter(e => e.type === "dispatch")).toEqual([
+    { type: "dispatch", reframe, task: example.extra!.task, reason: example.extra!.reason, decision: example.extra!.decision },
+  ]);
+  expect(work.mock.calls[4][1].question).toBe(heimifeng.plan.question);
+  expect(work.mock.calls[5][1].question).toBe(reframe);
+  expect(review.mock.calls[1][1].question).toBe(reframe);
+  expect(ctx.question).toBe(heimifeng.question);
+});
+
 it("does not emit late papers or start their children when a sibling fails", async () => {
   const {model, ctx, signal, emit, events} = setup();
   let release!: () => void;

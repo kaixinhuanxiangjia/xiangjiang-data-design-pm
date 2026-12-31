@@ -1,5 +1,5 @@
 import type { createModel } from "./model";
-import type { Context, Example, Paper, PMEvent, Plan, Task } from "./types";
+import type { Context, Example, Paper, PMEvent, Plan, Revision, Task } from "./types";
 
 type Team = ReturnType<typeof createModel>;
 
@@ -48,6 +48,7 @@ export async function run(
 
   // Each child waits only for its own input papers, not an unrelated slow branch.
   const jobs: Promise<Paper>[] = [];
+  let revision: Revision | undefined;
   async function execute(p: Plan, index: number) {
     const upstream = await Promise.all(p.tasks[index].depends.map(async i => ({
       role: p.tasks[i].role,
@@ -55,7 +56,7 @@ export async function run(
     })));
     if (ended) throw new Error("调度已结束。");
     send({ type: "start", index });
-    const paper = await model.work(ctx, p, index, upstream);
+    const paper = await model.work(ctx, p, index, upstream, revision);
     send({ type: "paper", index, paper });
     return paper;
   }
@@ -64,17 +65,22 @@ export async function run(
       while (jobs.length < plan.tasks.length) jobs.push(execute(plan, jobs.length));
       const papers = await Promise.all(jobs);
       send({ type: "reviewing" });
-      const review = await model.review(ctx, plan, papers, round === 0 ? 0 : 1);
+      const review = await model.review(ctx, plan, papers, round === 0 ? 0 : 1, revision);
       if (!review.dispatch) {
         send({ type: "done", review });
         return;
       }
       if (round) throw new Error("本轮已补派一次，停止继续调用。");
-      const { reason, ...task } = review.dispatch;
+      const { reason, reframe: proposed, ...task } = review.dispatch;
       if (!task.depends.length) throw new Error("补派任务须指定上游工作稿。");
-      plan = { ...plan, tasks: [...plan.tasks, task] };
+      const originalQuestion = plan.question;
+      const reframe = proposed?.trim() && proposed.trim() !== originalQuestion ? proposed.trim() : undefined;
+      revision = { originalQuestion, reason, decision: review.decision, reframe };
+      // Keep the first plan immutable. The extra agent and final PM both see
+      // the revised question and the reason for this single follow-up.
+      plan = { ...plan, question: reframe ?? originalQuestion, tasks: [...plan.tasks, task] };
       checkEdges(plan.tasks);
-      send({ type: "dispatch", task, reason, decision: review.decision });
+      send({ type: "dispatch", task, reason, decision: review.decision, reframe });
     }
   } finally {
     // A sibling may still finish after another branch failed. Never send late events.
@@ -117,7 +123,7 @@ export function demo(example: Example, signal: AbortSignal, delay = 650): Team {
       await wait();
       const extra = example.extra;
       return !round && extra
-        ? { ...example.review, decision: extra.decision, dispatch: { ...extra.task, reason: extra.reason } }
+        ? { ...example.review, decision: extra.decision, dispatch: { ...extra.task, reason: extra.reason, reframe: extra.reframe } }
         : example.review;
     },
   };

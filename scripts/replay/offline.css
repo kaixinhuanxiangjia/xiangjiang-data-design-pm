@@ -1,0 +1,8 @@
+.case{border:1px solid #dcdce6;background:white;border-radius:24px;padding:8px 14px;font-size:13px;color:#343344;cursor:pointer}
+.timeline{display:grid;grid-template-columns:auto auto auto 1fr auto;gap:3px 10px;align-items:center;padding:10px var(--side) 13px;border-top:1px solid #e3e3e8;font-size:13px;font-variant-numeric:tabular-nums;color:#585864}
+.timeline button{display:flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#f4f4fb;color:#4830ff}
+.timeline svg{width:16px}
+.timeline input{min-width:0;width:100%;accent-color:#4830ff;cursor:pointer}
+.timeline p{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+@media(max-width:600px){.case{font-size:11px;padding:6px 5px;max-width:122px}.timeline{font-size:11px;gap:3px 5px}}
+@media(max-width:380px){.case{max-width:95px}}

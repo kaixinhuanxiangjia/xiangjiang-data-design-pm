@@ -45,7 +45,7 @@ it("rejects an empty, unfinished or malformed stream and preserves events alread
   const pending = receive(new Response('{"type":"reviewing"}\n'), e => events.push(e));
   await expect(pending).rejects.toThrow("响应提前结束");
   expect(events).toEqual([{ type: "reviewing" }]);
-  await expect(read(new Response('{"type":"done","review":'))).rejects.toThrow();
+  await expect(read(new Response('{"type":"done","review":'))).rejects.toThrow("调度记录不完整");
 });
 
 it("reports HTTP errors once, using a safe fallback for non-JSON responses", async () => {
@@ -53,6 +53,31 @@ it("reports HTTP errors once, using a safe fallback for non-JSON responses", asy
   expect(await read(denied)).toEqual([{ type: "error", message: "请先登录" }]);
   const unavailable = new Response("<html>Bad Gateway</html>", { status: 502 });
   expect(await read(unavailable)).toEqual([{ type: "error", message: "请求被拒绝，请检查登录与配置。" }]);
+  const nested = Response.json({ error: { message: "bad gateway" } }, { status: 502 });
+  expect(await read(nested)).toEqual(await read(new Response(null, { status: 502 })));
+});
+
+it("preserves the original PM question while exporting its revision and each reported usage increment", async () => {
+  const ctx = context(heimifeng);
+  const reframe = "怎样比较 [本村] 家庭新增收入？";
+  const plan = advance(begin(ctx), { type: "plan", plan: heimifeng.plan });
+  const events: PMEvent[] = [
+    { type: "usage", tokens: 144 },
+    { type: "dispatch", ...heimifeng.extra!, reframe },
+    { type: "usage", tokens: 62 },
+    { type: "done", review: heimifeng.review },
+  ];
+  const body = new Response(events.map(e => JSON.stringify(e)).join("\n"));
+  const completed = (await read(body)).reduce(advance, plan);
+  expect(plan.plan?.question).toBe(heimifeng.plan.question);
+  expect(completed.plan?.question).toBe(reframe);
+  expect(completed.extra).toMatchObject({ originalQuestion: heimifeng.plan.question, reframe });
+  expect(completed.tokens).toBe(206);
+  const text = markdown(completed, "模拟模型");
+  expect(text).toContain("原研究问题　" + heimifeng.plan.question);
+  expect(text).toContain("重构后的问题　怎样比较 \\[本村\\] 家庭新增收入？");
+  expect(text).toContain("206 tokens");
+  expect(advance(completed, { type: "context", context: ctx }).tokens).toBeUndefined();
 });
 
 it("keeps completed work when a parallel task fails and resets it for the next question", () => {

@@ -1,11 +1,12 @@
-import type { Context, Paper, Plan, PMEvent, Review } from "./types";
+import type { Context, Paper, Plan, PMEvent, Review, Revision } from "./types";
 
 export type Trace = {
   context: Context;
   plan?: Plan;
   running: number[];
   papers: Record<number, Paper>;
-  extra?: { reason: string; decision: string };
+  extra?: Revision;
+  tokens?: number;
   reviewing?: boolean;
   review?: Review;
   error?: string;
@@ -18,6 +19,7 @@ export function begin(context: Context): Trace {
 export function advance(s: Trace, event: PMEvent): Trace {
   switch (event.type) {
     case "context": return begin(event.context);
+    case "usage": return { ...s, tokens: (s.tokens ?? 0) + event.tokens };
     case "plan": return { ...s, plan: event.plan };
     case "start": return { ...s, running: [...s.running, event.index] };
     case "paper": return {
@@ -27,10 +29,11 @@ export function advance(s: Trace, event: PMEvent): Trace {
     case "reviewing": return { ...s, reviewing: true };
     case "dispatch": {
       if (!s.plan) throw new Error("缺少原始计划");
-      const { task, reason, decision } = event;
+      const { task, reason, decision, reframe } = event;
+      const originalQuestion = s.plan.question;
       return {
-        ...s, reviewing: false, extra: { reason, decision },
-        plan: { ...s.plan, tasks: [...s.plan.tasks, task] },
+        ...s, reviewing: false, extra: { originalQuestion, reason, decision, reframe },
+        plan: { ...s.plan, question: reframe ?? originalQuestion, tasks: [...s.plan.tasks, task] },
       };
     }
     case "done": return { ...s, reviewing: false, review: event.review };
@@ -60,7 +63,12 @@ export async function receive(response: Response, send: (e: PMEvent) => void) {
       buffer = done ? "" : lines.pop()!;
       for (const line of lines) {
         if (!line.trim()) continue;
-        const e: PMEvent = JSON.parse(line);
+        let e: PMEvent;
+        try {
+          e = JSON.parse(line);
+        } catch {
+          throw new Error("收到的调度记录不完整，已保留此前的工作稿。");
+        }
         send(e);
         if (e.type === "done" || e.type === "error") return;
       }
@@ -84,7 +92,7 @@ export function markdown(trace: Trace, mode: string): string {
     mode + " · " + frame.level,
     "## 原问题", plain(question),
     ...(clarification ? ["补充条件　" + plain(clarification)] : []),
-    "## 设计 PM", plain(plan?.question ?? frame.goal),
+    "## 设计 PM", plain(extra?.originalQuestion ?? plan?.question ?? frame.goal),
     "待检验的假设　" + plain(frame.assumption),
     ...(plan ? [plain(plan.method), plain(plan.why), plain(plan.strategy)]
       : frame.methods.map(m => m.name + "　" + m.why)),
@@ -93,8 +101,11 @@ export function markdown(trace: Trace, mode: string): string {
   ];
   const refs = (ids: string[]) => ids.length ? "依据　" + ids.join("、") : "未引用外部资料";
   plan?.tasks.forEach((task, i) => {
-    if (extra && i === plan.tasks.length - 1)
+    if (extra && i === plan.tasks.length - 1) {
       out.push("## PM 复审与补派", plain(extra.reason), plain(extra.decision));
+      if (extra.reframe)
+        out.push("原研究问题　" + plain(extra.originalQuestion), "重构后的问题　" + plain(extra.reframe));
+    }
     out.push("### " + (i + 1) + ". " + plain(task.role) + " · " + task.group,
       task.depends.length ? "接收　" + task.depends.map(n => plain(plan.tasks[n].role)).join("、") : "独立开展",
       plain(task.job), "交付　" + plain(task.output));
@@ -107,6 +118,7 @@ export function markdown(trace: Trace, mode: string): string {
     if (review.gaps.length) out.push("### 仍待核实", ...review.gaps.map(g => "- " + plain(g)));
   }
   if (trace.error) out.push("本轮已停止　" + plain(trace.error));
+  if (trace.tokens !== undefined) out.push("模型已报告用量　" + trace.tokens + " tokens");
   out.push("## 本轮资料");
   if (!sources.length) out.push("未取得可核对资料。");
   for (const s of sources) {

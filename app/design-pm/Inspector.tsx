@@ -18,13 +18,14 @@ function Details({ trace, active, pick, preview, loading, searched }: Props) {
   }
   if (active === "sources") return <>
     <h2>本轮资料</h2>
+    {context.sourceNote && <p>{context.sourceNote}</p>}
     {loading ? <p>正在检索…</p> : sources.length === 0
       ? <p>{preview && !searched ? "可先免费查阅本次问题对应的资料。" : "没有命中相符的资料。当前无法据此确认事实。"}</p>
       : <p>以下为资料摘录。可打开来源核对原文、时间和适用范围。</p>}
     {sources.map(s => <section id={"pm-" + s.id} key={s.id}>
       <small>{s.id}　{ s.direction }</small>
       <h3>{/^https?:\/\//i.test(s.url)
-        ? <a href={s.url} rel="noreferrer" target="_blank">{s.title} <ArrowUpRight size={14}/></a>
+        ? <a href={s.url} rel="noreferrer" target="_blank">{s.title} {/^(https?:\/\/[^/]+)\/?$/i.test(s.url)&&"（机构首页，原文待核）"} <ArrowUpRight size={14}/></a>
         : s.title}</h3>
       <p>{s.excerpt}</p>
     </section>)}
@@ -34,11 +35,19 @@ function Details({ trace, active, pick, preview, loading, searched }: Props) {
     return <>
       <small>问题理解</small>
       <h2>{f.intent}</h2>
+      <p>{context.question}</p>
       {prompt && <section><h3>PM 追问</h3><p>{prompt}</p>
         <p>{context.clarification || "未指定偏好，按问题本身判断。"}</p></section>}
+      {!prompt&&context.clarification&&<p>{context.clarification}</p>}
+      {plan && <section><h3>本轮要回答的问题</h3><p>{plan.question}</p></section>}
       <section><h3>待检验的假设</h3><p>{f.assumption}</p></section>
       {plan ? <section><h3>{plan.method}</h3><p>{plan.why}</p><p>{plan.strategy}</p></section>
         : f.methods.map(m => <section key={m.name}><h3>{m.name}</h3><p>{m.why}</p></section>)}
+      {plan && <section><h3>任务如何交接</h3>
+        {plan.tasks.map((task,i)=><button key={i} className="pm-paperLink" onClick={()=>pick(i)}>
+          {i+1}. {task.role}　{papers[i]?"已交稿":running.includes(i)?"执行中":trace.error?"已中止":"待开始"} ↗
+          <br/>{task.depends.length?"接收"+task.depends.map(n=>plan.tasks[n].role).join("、")+"的工作稿":"独立查阅本轮资料"}
+        </button>)}</section>}
       <section><h3>为什么查这些方向</h3>
         {f.directions.map(d => <p key={d.id}><b>{d.name}</b>　{d.reason}</p>)}
       </section>
@@ -52,6 +61,7 @@ function Details({ trace, active, pick, preview, loading, searched }: Props) {
       <h2>{first ? "补派一项任务" : review ? "结束本轮研究" : "检查交付条件"}</h2>
       <p>{first ? first.decision : review?.decision ?? "等待工作稿与评审结果。"}</p>
       {first && plan && <section><h3>原判断缺在哪里</h3><p>{first.reason}</p>
+        {first.reframe && <><h3>重新界定问题</h3><p>原先研究　{first.originalQuestion}</p><p>调整为　{first.reframe}</p></>}
         <button className="pm-text" onClick={() => pick(plan.tasks.length - 1)}>看补交稿 →</button></section>}
       <section><h3>原定结束条件</h3><p>{plan?.stop ?? f.stop}</p></section>
     </>;
@@ -60,7 +70,7 @@ function Details({ trace, active, pick, preview, loading, searched }: Props) {
     const t = plan.tasks[active];
     const paper = papers[active];
     return <>
-      <small>{t.group}类 Agent　/　{paper ? "已交稿" : running.includes(active) ? "执行中" : "等待中"}</small>
+      <small>{t.group}类 Agent　/　{paper ? "已交稿" : running.includes(active) ? "执行中" : trace.error?"已中止":"等待中"}</small>
       <h2>{t.role}</h2>
       <p>{t.job}</p>
       <section><h3>收到的上游稿件</h3>
