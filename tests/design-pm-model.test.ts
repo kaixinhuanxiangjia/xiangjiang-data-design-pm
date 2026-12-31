@@ -1,0 +1,136 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { complete } from "@/src/agent-studio/model-service";
+import { createModel, PMFormatError } from "@/src/design-pm/model";
+import type { Context, Plan, Review, Task } from "@/src/design-pm/types";
+
+vi.mock("@/src/agent-studio/model-service", () => ({ complete: vi.fn() }));
+const call = vi.mocked(complete);
+const context: Context = {
+  question: "岳麓山与湘江怎样联系起来？",
+  clarification: "以常住居民的使用体验为主",
+  frame: {
+    level: "设计",
+    intent: "评估体验",
+    assumption: "两地联系较弱，尚待核实",
+    choices: [],
+    goal: "比较两种体验",
+    methods: [{ name: "旅程图", why: "辨认实际阻碍" }],
+    stop: "比较完成且标注缺口",
+    directions: [],
+  },
+  sources: [
+    { id: "E1", title: "旧志转引", excerpt: "古人登山望江。", direction: "资源", url: "" },
+  ],
+};
+const first: Task = {
+  group: "研究", role: "历史辨析", job: "区分历史视线与现状", output: "历史线索", depends: [],
+};
+const second: Task = {
+  group: "设计", role: "路线推演", job: "设计可逆体验", output: "路线原型", depends: [0],
+};
+const plan: Plan = {
+  question: "如何重读山江联系？", strategy: "从线索到小样", method: "旅程图",
+  why: "辨认实际阻碍", stop: "形成体验小样", tasks: [first, second],
+};
+const paper = { text: "古人登山望江 [E1]，不能推断当前视线。", cites: ["E1"] };
+const other = { text: "假设可达，先展示线上对照图。", cites: [] };
+const review: Review = {
+  title: "山江对照", decision: "暂不承诺可达", answer: "以图代路",
+  sections: [{ name: "样稿", text: "古人登山望江 [E1]。今天的视线还在吗？" }],
+  gaps: ["缺现状依据"], cites: ["E1"],
+};
+const dispatch = { ...first, depends: [0], reason: "考证出处时段" };
+const signal = new AbortController().signal;
+const settings = { endpoint: "https://api.deepseek.com", key: "test-secret", model: "test" };
+const model = createModel(settings, signal);
+function reply(data: unknown) {
+  call.mockResolvedValueOnce({ answer: typeof data === "string" ? data : JSON.stringify(data), tokens: 0 });
+}
+afterEach(() => { call.mockReset(); });
+
+it("executes a PM plan, hands off the selected work and integrates a revision", async () => {
+  reply("```json\n" + JSON.stringify(plan) + "\n```");
+  const actual = await model.plan(context);
+  expect(actual).toEqual(plan);
+  reply(paper);
+  const firstPaper = await model.work(context, actual, 0, []);
+  reply(other);
+  const results = [{ role: first.role, paper: firstPaper }];
+  const downstream = await model.work(context, actual, 1, results);
+  expect(JSON.parse(call.mock.calls[2][2])).toMatchObject({ assignment: second, results });
+  reply({ ...review, dispatch });
+  const verdict = await model.review(context, plan, [firstPaper, downstream], 0);
+  expect(verdict.dispatch).toEqual(dispatch);
+  reply({ ...review, dispatch: null });
+  const final = await model.review(context, { ...plan, tasks: [...plan.tasks, dispatch] }, [paper, other, paper], 1);
+  expect(final).toEqual(review);
+  expect(call).toHaveBeenCalledTimes(5);
+  for (const [, system, input, abort] of call.mock.calls) {
+    expect(system + input).not.toContain(settings.key);
+    expect(JSON.parse(input).clarification).toEqual(context.clarification);
+    expect(abort).toBe(signal);
+  }
+});
+
+it.each([[1], [-1], [2], [0, 0]].map((depends) => ({ depends })))("rejects invalid task edges $depends", async ({ depends }) => {
+  reply({ ...plan, tasks: [first, { ...second, depends }] });
+  await expect(model.plan(context)).rejects.toThrow(PMFormatError);
+  expect(call).toHaveBeenCalledTimes(1);
+});
+
+it("does not call an agent on missing handoffs or a cancelled request", async () => {
+  await expect(model.work(context, plan, 1, [])).rejects.toThrow("上游");
+  await expect(model.review(context, plan, [paper], 0)).rejects.toThrow("尚未收齐");
+  await expect(createModel(settings, AbortSignal.abort()).plan(context)).rejects.toThrow();
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("blocks invented inline and structured citations, including in a review", async () => {
+  reply({ ...paper, text: "未经核实 [E77]" });
+  await expect(model.work(context, plan, 0, [])).rejects.toThrow("引用");
+  reply({ ...review, cites: ["E1", "E2"] });
+  await expect(model.review(context, plan, [paper, other], 0)).rejects.toThrow("引用");
+});
+
+it("allows a bounded hypothesis when no materials match", async () => {
+  reply({ ...review, sections: [{name: "试验", text: "假设临时标识可撤回。"}], cites: [], gaps: [] });
+  const result = await model.review({ ...context, sources: [] }, plan, [other, other], 0);
+  expect(result.cites).toEqual([]);
+  expect(result.gaps[0]).toContain("推演");
+});
+
+it("rejects rework without its first paper and further rework after the final round", async () => {
+  reply({ ...review, dispatch: { ...dispatch, depends: [1] } });
+  await expect(model.review(context, plan, [paper, other], 0)).rejects.toThrow("依赖");
+  reply({ ...review, dispatch });
+  await expect(model.review(context, plan, [paper, other], 1)).rejects.toThrow("终审");
+});
+
+it("rejects malformed or extra fields without exposing raw replies or retrying", async () => {
+  reply({ ...plan, secret: "sensitive" });
+  await expect(model.plan(context)).rejects.toThrow(PMFormatError);
+  reply("private malformed text");
+  await expect(model.work(context, plan, 0, [])).rejects.toThrow("模型未返回完整的 JSON，未采用这份稿件。");
+  expect(call).toHaveBeenCalledTimes(2);
+});
+
+it.each(["事实", "现状"] as const)("answers %s in exactly one call without dispatch", async (level) => {
+  const ctx = { ...context, frame: { ...context.frame, level } };
+  const result = {
+    title: "望江记录", answer: "旧志记载登山望江 [E1]，无法推断当下视线。",
+    decision: "无更新材料", cites: ["E1"], gaps: ["缺现状记录"],
+    sections: level === "事实" ? [] : [{ name: "现有材料", text: "仅见旧志转引。" }],
+  };
+  reply(result);
+  expect(await model.quick(ctx)).toEqual(result);
+  expect(call).toHaveBeenCalledTimes(1);
+  reply({ ...result, dispatch });
+  await expect(model.quick(ctx)).rejects.toThrow(PMFormatError);
+});
+
+it("skips quick answers without material and rejects ungrounded replies", async () => {
+  await expect(model.quick({ ...context, sources: [] })).rejects.toThrow("没有可供核对的资料");
+  expect(call).not.toHaveBeenCalled();
+  reply({ ...review, cites: [], gaps: [], sections: [] });
+  await expect(model.quick(context)).rejects.toThrow("缺少依据");
+});
