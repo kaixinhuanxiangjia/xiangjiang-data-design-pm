@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trackSqlite } from "./sqlite";
 import {
   agents,
   template,
@@ -33,6 +34,7 @@ it("protects concurrent drafts and runs published skills with evidence, without 
     Response.json({ choices: [{ message: { content: "测试回答" } }] }),
   );
   vi.stubGlobal("fetch", fetchMock);
+  const closeDatabases = trackSqlite();
   try {
     const { POST } = await import("@/app/agent-studio/api/route");
     const api = (body: object, cookie = "", team = false) =>
@@ -186,6 +188,7 @@ it("protects concurrent drafts and runs published skills with evidence, without 
   } finally {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+    closeDatabases();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -195,6 +198,7 @@ it("allows only the configured cloud origin and restores the administrator from 
   const dir = mkdtempSync(join(tmpdir(), "studio-cloud-"));
   const code = randomBytes(32).toString("base64url");
   vi.resetModules();
+  const closeDatabases = trackSqlite();
   vi.stubEnv("STUDIO_DATA_DIR", dir);
   vi.stubEnv("STUDIO_ORIGIN", "");
   vi.stubEnv("RAILWAY_PUBLIC_DOMAIN", "studio.example.org");
@@ -226,6 +230,7 @@ it("allows only the configured cloud origin and restores the administrator from 
     expect(await session.json()).toMatchObject({ user: { admin: true } });
   } finally {
     vi.unstubAllEnvs();
+    closeDatabases();
     rmSync(dir, { recursive: true, force: true });
   }
 });
