@@ -2,6 +2,7 @@ import { it, expect, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trackSqlite } from "./sqlite";
 import { template, agents } from "@/src/agent-studio/training";
 it("isolates visitors and authors, snapshots public versions and runs five dimensions before analysis", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atlas-test-"));
@@ -18,6 +19,7 @@ it("isolates visitors and authors, snapshots public versions and runs five dimen
       : Response.json({ choices: [{ message: { content: "已核对" } }] });
   });
   vi.stubGlobal("fetch", fetchMock);
+  const closeDatabases = trackSqlite();
   try {
     const { POST } = await import("@/app/atlas-api/route");
     const studio = await import("@/app/agent-studio/api/route");
@@ -274,6 +276,7 @@ it("isolates visitors and authors, snapshots public versions and runs five dimen
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    closeDatabases();
     rmSync(dir, { recursive: true, force: true });
   }
 });

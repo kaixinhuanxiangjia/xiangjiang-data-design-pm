@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trackSqlite } from "./sqlite";
 import { expect, it, vi } from "vitest";
 import { serialize } from "@/app/agent-studio/model-library";
 import {
@@ -152,6 +153,7 @@ it("isolates discovery, probe, three concurrent responses, one failure and a sin
     });
   });
   vi.stubGlobal("fetch", upstream);
+  const closeDatabases = trackSqlite();
   try {
     const { POST } = await import("@/app/agent-studio/api/route");
     function call(input: object, cookie = "", team = false) {
@@ -237,6 +239,7 @@ it("isolates discovery, probe, three concurrent responses, one failure and a sin
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    closeDatabases();
     rmSync(dir, { recursive: true, force: true });
   }
 });
