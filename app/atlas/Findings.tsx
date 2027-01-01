@@ -7,6 +7,7 @@ import type { PickNode } from "../design-pm/Workflow";
 import styles from "./Findings.module.css";
 
 const labels = { 事实: "事实核验", 现状: "现状梳理", 研究: "研究判断", 设计: "设计成果" };
+const mountains = ["书堂山","麻潭山","鹅羊山","秀峰山","谷山","岳麓山","凤凰山","天马山","狮峰山","大王山","昭山","黑麋峰"];
 
 function external(url: string) {
   try {
@@ -18,10 +19,11 @@ function external(url: string) {
   }
 }
 
-export default function Findings({ trace, pick, mode }: {
+export default function Findings({ trace, pick, mode, focusMountain }: {
   trace: Trace;
   pick: PickNode;
   mode: string;
+  focusMountain?: (name:string) => void;
 }) {
   const { context: { question, clarification, frame, sources }, plan, review, extra, papers } = trace;
   const prefix = useId();
@@ -56,9 +58,16 @@ export default function Findings({ trace, pick, mode }: {
 
   // Only recognized evidence IDs are interactive. The rest remains plain text.
   function text(value: string) {
+    const mountainLinks = (part: string, key: string) => {
+      if (!focusMountain) return part;
+      const pattern = new RegExp("(" + mountains.join("|") + ")", "g");
+      return part.split(pattern).map((chunk, j) => mountains.includes(chunk)
+        ? <button type="button" className={styles.mountainTag} key={key+"-m"+j} onClick={() => focusMountain(chunk)}>{chunk}</button>
+        : chunk);
+    };
     return value.split(/([【［[]\s*E\d+(?:\s*[,，、]\s*E\d+)*\s*[\]】］]|\bE\d+\b)/g)
       .map((part, i) => {
-        if (i % 2 === 0) return part;
+        if (i % 2 === 0) return mountainLinks(part, String(i));
         const ids = part.match(/E\d+/g) ?? [];
         if (!ids.every(id => byId.has(id))) return part;
         return <span key={i} className={styles.inline}>{ids.map(cite)}</span>;

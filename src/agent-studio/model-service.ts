@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv4 } from "node:net";
 import { request } from "node:https";
+import { configureSystemProxy } from "./proxy";
 import {
   type Connection,
   type Personal,
@@ -115,14 +116,14 @@ async function call(
   const target = p.endpoint + path;
   try {
     const response = preset(p.endpoint)
-      ? await fetch(target, {
+      ? await (configureSystemProxy(), fetch(target, {
           method: body ? "POST" : "GET",
           headers,
           body: content,
           cache: "no-store",
           signal,
           redirect: "error",
-        })
+        }))
       : await custom(new URL(target), headers, content, signal);
     if (!response.ok) {
       const reason = await json(response).catch(() => null);

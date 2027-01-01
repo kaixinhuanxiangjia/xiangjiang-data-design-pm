@@ -23,14 +23,20 @@ import { localModel } from "@/src/design-pm/local";
 
 export const runtime = "nodejs";
 const personal = personalSchema.refine(
-  (p) => !!preset(p.endpoint) && !p.options && !p.format,
+  (p) => !!preset(p.endpoint) && !p.format,
 );
 const question = z.string().trim().min(1).max(480),
   id = z.string().uuid();
 const pmInput = {
   question,
   clarification: z.string().trim().max(480),
+  mountains: z.array(z.string().trim().min(1).max(30)).max(11).optional(),
   includeExamples: z.boolean(),
+  includeClassics: z.boolean().optional(),
+  webSearch: z.boolean().optional(),
+  teamSearch: z.boolean().optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  temperature: z.number().min(0).max(2).optional(),
 };
 const scope = {
   question,
@@ -132,7 +138,7 @@ export async function POST(req: Request) {
     "local";
   if (limited(ip, 120)) return fail("操作频繁，请稍后再试", 429);
   const raw = await req.json().catch(() => null);
-  const machine = localModel(req.headers);
+  const machine = localModel(req.headers, raw?.model, raw?.temperature);
   const local = raw?.action === "pm-local" && machine;
   const parsed = command.safeParse(local
     ? { ...raw, action: "design-pm", personal: local }

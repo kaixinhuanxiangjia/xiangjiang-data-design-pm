@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { ArrowRight, BookOpen, Check, ChevronUp, Download, History, Map as MapIcon, Maximize2, Minimize2, Plus, RotateCcw, X, Terminal, Waypoints, FileText } from "lucide-react";
+import { ArrowRight, BookOpen, Check, ChevronUp, Download, Globe2, History, Map as MapIcon, Maximize2, Minimize2, Plus, RotateCcw, Settings2, X, Terminal, Waypoints, FileText, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { frame } from "@/src/design-pm/frame";
 import { examples } from "@/src/design-pm/examples";
 import { describe, elapsed, type Study } from "@/src/design-pm/session";
@@ -18,14 +18,14 @@ import { download, useStudy, type Access } from "./useStudy";
 import s from "./Workspace.module.css";
 
 type View="map"|"graph"|"result";
-type Modal="history"|"methods"|"question"|"confirm"|"correct"|"connection"|"detail";
+type Modal="history"|"methods"|"question"|"confirm"|"correct"|"connection"|"settings"|"detail";
 type Props={
   local:boolean;hasMap:boolean;
   initial:{native:string;ask:string;fromHome:string;example:string;view:string};
 };
 const titles:Record<Modal,string>={
   history:"研究记录",methods:"设计方法库",question:"新研究",confirm:"设计 PM · 确认研究方向",
-  correct:"设计 PM · 调整方向",connection:"连接个人模型",detail:"查看研究详情",
+  correct:"设计 PM · 调整方向",connection:"连接个人模型",settings:"本机模型设置",detail:"查看研究详情",
 };
 const safe=(text:string)=>text.length<=480 && !/\bsk-[a-z0-9_-]{16,}/i.test(text);
 
@@ -40,6 +40,13 @@ export default function Workspace({local,hasMap,initial}:Props){
   const [error,setError]=useState("");
   const [wide,setWide]=useState(false);
   const [expanded,setExpanded]=useState(false);
+  const [panelWidth,setPanelWidth]=useState(720);
+  const [collapsed,setCollapsed]=useState(false);
+  const [mountains,setMountains]=useState<string[]>([]);
+  const [webEnabled,setWebEnabled]=useState(true);
+  const [modelChoice,setModelChoice]=useState("deepseek-chat");
+  const [customModel,setCustomModel]=useState("");
+  const [temperature,setTemperature]=useState(0.35);
   const dialog=useRef<HTMLDialogElement>(null);
   const {study,past,mode,ms,notice,play,stop,start,pause,paused}=useStudy(local,access);
   const busy=!!mode;
@@ -73,7 +80,7 @@ export default function Workspace({local,hasMap,initial}:Props){
     setView(target??"graph");
     void play(item,!!target);
   }
-  function launch(q:string,clarification="",sourcesOnly=false){
+  function launch(q:string,clarification="",sourcesOnly=false,scope=mountains){
     if(busy) return;
     if(!safe(q)||!safe(clarification)||!q.trim()){
       setError("请把问题控制在 480 字内，且不要在这里输入密钥。");return;
@@ -81,14 +88,15 @@ export default function Workspace({local,hasMap,initial}:Props){
     setDraft(q);setReply(clarification);
     if(!local&&!access&&!sourcesOnly) { show("connection");return; }
     setActive("pm");setExpanded(false);show();setWide(false);setView("graph");
-    void start(q,clarification,sourcesOnly);
+    void start(q,clarification,sourcesOnly,scope,webEnabled,{model:modelChoice,temperature});
   }
   function compose(value=""){
     if(busy) return navigate("graph");
     setDraft(value);setReply("");show("question");
   }
-  function submit(value:string){
+  function submit(value:string, scope:string[] = mountains){
     if(busy) return navigate("graph");
+    setMountains(scope);
     const q=value.trim();
     if(!safe(q)||!q){
       compose("");
@@ -96,8 +104,11 @@ export default function Workspace({local,hasMap,initial}:Props){
     }
     setDraft(q);setReply("");
     if(frame(q).ask) show("confirm");
-    else launch(q);
+    else launch(q,"",false,scope);
   }
+  const focusMountain = (name:string) => {
+    if(typeof window !== "undefined") window.dispatchEvent(new CustomEvent("xj-focus-mountain",{detail:name}));
+  };
 
   // Consume a one-time, same-tab form submission. A URL alone can only open a
   // draft or replay, never execute a paid request (including on refresh).
@@ -140,24 +151,37 @@ export default function Workspace({local,hasMap,initial}:Props){
     (study.label==="实时研究" && complete?"本次研究":study.label):"研究图谱";
   return <main className={s.shell}>
     <MapBridge local={local} personal={!!access} hasMap={hasMap} native={initial.native} busy={busy}
-      current={mapSeed} hidden={view!=="map"} hasReport={complete} hasRun={!!study}
-      submit={submit} open={navigate}/>
-    {view!=="map" && <div className={s.workspace}>
+      current={mapSeed} hidden={false} panelOpen={view!=="map"} hasReport={complete} hasRun={!!study}
+      submit={submit} onMountains={setMountains} open={navigate}/>
+    {view!=="map" && <div className={s.workspace} style={{"--panel-width":`${panelWidth}px`} as CSSProperties} data-collapsed={collapsed || undefined}>
+      {!collapsed && <div className={s.resizeHandle} role="separator" aria-label="调整研究面板宽度" onPointerDown={e=>{
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const move=(ev:PointerEvent)=>setPanelWidth(Math.max(380,Math.min(Math.round(window.innerWidth*.85),ev.clientX-18)));
+        const end=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",end);};
+        window.addEventListener("pointermove",move);window.addEventListener("pointerup",end,{once:true});
+      }} />}
+      {collapsed && <button className={s.reopen} onClick={()=>setCollapsed(false)} aria-label="展开研究面板"><PanelLeftOpen/>研究</button>}
+      {!collapsed && <>
       {!wide && <header className={s.top}>
         <Link className={s.brand} href="/">湘江 2035</Link>
-        <nav className={s.nav} aria-label="研究视图">
-          <button onClick={()=>navigate("map")}><MapIcon/>地图</button>
-          <button aria-current={view==="graph"?"page":undefined} onClick={()=>navigate("graph")}><Waypoints/>研究图谱</button>
-          <button disabled={!complete} aria-current={view==="result"?"page":undefined} onClick={()=>navigate("result")}><FileText/>研究成果</button>
-        </nav>
+        <div className={s.panelTabs} role="tablist" aria-label="研究面板">
+          <button role="tab" onClick={()=>navigate("map")}><MapIcon/>地图</button>
+          <button role="tab" aria-selected={view==="graph"} onClick={()=>navigate("graph")}><Waypoints/>图谱</button>
+          <button role="tab" disabled={!complete} aria-selected={view==="result"} onClick={()=>navigate("result")}><FileText/>成果</button>
+          <button role="tab" aria-selected={expanded} onClick={()=>setExpanded(true)}><Terminal/>日志</button>
+          <button role="tab" onClick={()=>trace ? pick("sources") : show("history")}><BookOpen/>资料</button>
+        </div>
         <div className={s.tools}>
+          <button title={webEnabled?"关闭联网增强检索":"开启联网增强检索"} aria-label="联网增强检索" aria-pressed={webEnabled} onClick={()=>setWebEnabled(value=>!value)}><Globe2/><span>{webEnabled?"联网":"本地"}</span></button>
+          {local && <button title="本机模型设置" aria-label="本机模型设置" onClick={()=>show("settings")}><Settings2/><span>模型</span></button>}
           <button title="设计方法库" aria-label="设计方法库" onClick={()=>show("methods")}><BookOpen/><span>方法库</span></button>
           <button title="研究记录" aria-label="研究记录" onClick={()=>show("history")}><History/><span>研究记录</span></button>
           <button title="导出 Markdown" aria-label="导出 Markdown" onClick={()=>study&&download(study)} disabled={!study||busy}><Download/><span>导出</span></button>
           <button className={s.primary} disabled={busy} title="新研究" aria-label="新研究" onClick={()=>compose()}><Plus/><span>新研究</span></button>
+          <button title="收起研究面板" aria-label="收起研究面板" onClick={()=>setCollapsed(true)}><PanelLeftClose/></button>
         </div>
       </header>}
-      {view==="result" && complete && trace && <Findings trace={trace} mode={label} pick={pick}/>}
+      {view==="result" && complete && trace && <Findings trace={trace} mode={label} pick={pick} focusMountain={focusMountain}/>} 
       {(view==="graph" || !complete) && <>
         <div className={s.head}>
           <div className={s.headText}>
@@ -208,6 +232,7 @@ export default function Workspace({local,hasMap,initial}:Props){
           </ol>}
         </footer>
       </>}
+      </>}
     </div>}
     <dialog className={s.dialog} data-kind={modal} ref={dialog} aria-label={modal&&titles[modal]}
       onCancel={()=>show()} onClick={e=>{if(e.target===e.currentTarget)show();}}>
@@ -237,12 +262,12 @@ export default function Workspace({local,hasMap,initial}:Props){
             <span><small>预写案例 · {ex.name}</small>{ex.question}</span><ArrowRight/>
           </button>)}
           <div className={s.row}><button className={s.outline} onClick={()=>show("methods")}>设计方法库</button>
-            {!local && <button className={s.outline} disabled={busy} onClick={()=>{setDraft("");setReply("");show("connection");}}>模型设置</button>}
+            {local ? <button className={s.outline} disabled={busy} onClick={()=>show("settings")}>模型设置</button> : <button className={s.outline} disabled={busy} onClick={()=>{setDraft("");setReply("");show("connection");}}>模型设置</button>}
             <button className={s.primary} disabled={busy} onClick={()=>compose()}>新研究</button></div>
         </div>}
         {modal==="question" && <form className={s.ask} onSubmit={e=>{e.preventDefault();submit(draft);}}>
           <textarea data-focus aria-label="研究问题" maxLength={480} placeholder="关于湘江，你想了解什么？" required rows={3} value={draft} onChange={e=>setDraft(e.target.value)}/>
-          {!local && <button className={s.outline} type="button" onClick={()=>show("connection")}>模型设置</button>}
+          <button className={s.outline} type="button" onClick={()=>show(local?"settings":"connection")}>模型设置</button>
           <div className={s.row}><p>{charge}</p><button className={s.primary} disabled={!draft.trim()}>开始研究<ArrowRight/></button></div>
         </form>}
         {modal==="confirm" && <div className={s.ask}>
@@ -257,6 +282,26 @@ export default function Workspace({local,hasMap,initial}:Props){
           <textarea data-focus required aria-label="实际想研究的方向" value={reply} onChange={e=>setReply(e.target.value)} maxLength={480} rows={3} placeholder="用一句话说明你想研究的方向…"/>
           <div className={s.row}><p>{charge}</p><button className={s.primary} disabled={!reply.trim()}>按这个方向研究<ArrowRight/></button></div>
         </form>}
+        {modal==="settings" && <div className={s.ask}>
+          <h2>本机 DeepSeek</h2>
+          <p>密钥继续由本机启动配置读取，不会显示在页面。这里可以切换模型和分析温度。</p>
+          <label>模型
+            <select value={modelChoice === "deepseek-chat" || modelChoice === "deepseek-reasoner" || modelChoice === "deepseek-flash" ? modelChoice : "custom"}
+              onChange={e=>setModelChoice(e.target.value === "custom" ? customModel : e.target.value)}>
+              <option value="deepseek-chat">deepseek-chat · 通用分析</option>
+              <option value="deepseek-reasoner">deepseek-reasoner · 深度推理</option>
+              <option value="deepseek-flash">deepseek-flash · 快速响应</option>
+              <option value="custom">自定义模型 ID</option>
+            </select>
+          </label>
+          {(modelChoice !== "deepseek-chat" && modelChoice !== "deepseek-reasoner" && modelChoice !== "deepseek-flash") &&
+            <label>自定义模型 ID<input value={modelChoice} maxLength={160} onChange={e=>{setCustomModel(e.target.value);setModelChoice(e.target.value);}} placeholder="例如 deepseek-chat" /></label>}
+          <label>温度　{temperature.toFixed(2)}
+            <input type="range" min="0" max="1" step="0.05" value={temperature} onChange={e=>setTemperature(Number(e.target.value))}/>
+          </label>
+          <p>分析题建议 0.35，设计策划题可提高到 0.60。reasoner 会优先使用模型自身的推理设置。</p>
+          <div className={s.row}><button className={s.primary} onClick={()=>show()}>保存设置</button></div>
+        </div>}
         {!local && <div className={s.ask} hidden={modal!=="connection"}>
           <p>{draft}</p>
           <Connection onChange={setAccess} busy={busy}/>

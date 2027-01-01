@@ -75,7 +75,8 @@ it("本机运行只使用启动器的 DeepSeek 配置，忽略客户端传入的
   expect(store.reader).not.toHaveBeenCalled();
   expect(server.runPM).toHaveBeenCalledExactlyOnceWith({
     ...input, action: "design-pm",
-    personal: { endpoint: "https://api.deepseek.com", model: "deepseek-flash", key },
+    personal: { endpoint: "https://api.deepseek.com", model: "deepseek-chat", key,
+      options: { temperature: 0.35, timeout: 180 } },
   }, expect.any(AbortSignal), expect.any(Function));
 });
 

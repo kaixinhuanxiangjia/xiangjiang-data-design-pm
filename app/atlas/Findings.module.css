@@ -239,3 +239,6 @@
   .notes h2 > span { font-size: 11px; }
   .excerpt { padding-left: 0; }
 }
+
+.mountainTag { border:0; padding:0 2px; background:#eeeaff; color:#4330c8; border-radius:4px; font:inherit; cursor:pointer; }
+.mountainTag:hover { background:#d9d2ff; }

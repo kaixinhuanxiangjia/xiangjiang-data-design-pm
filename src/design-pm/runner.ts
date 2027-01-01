@@ -42,7 +42,7 @@ export async function run(
   }
 
   let plan = await model.plan(ctx);
-  if (!plan.tasks.length || plan.tasks.length > 5) throw new Error("研究计划须包含 1 至 5 项任务。");
+  if (!plan.tasks.length || plan.tasks.length > 6) throw new Error("研究计划须包含 1 至 5 项任务。");
   checkEdges(plan.tasks);
   send({ type: "plan", plan });
 
@@ -128,3 +128,4 @@ export function demo(example: Example, signal: AbortSignal, delay = 650): Team {
     },
   };
 }
+

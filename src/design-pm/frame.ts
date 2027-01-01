@@ -1,5 +1,4 @@
 import { agents } from "../agent-studio/training";
-import { ranges } from "../agent-studio/mountains";
 import { decide } from "../atlas/brief";
 import type { Frame, Level } from "./types";
 import { library, type Method } from "./methods";
@@ -58,43 +57,51 @@ type Prompt = Pick<Frame, "ask" | "choices">;
 function guide(text: string, level: Level, answered: boolean): Prompt {
   const done = { choices: [] };
   if (!text || answered || level === "事实" || level === "现状" ||
-    /直接研究|自行判断|不确定|不知道|先探索|还没想好/.test(text)) return done;
+    /直接研究|自行判断|不确定|不知道|先探索|还没想好|综合判断/.test(text)) return done;
 
-  // Confirm only the one assumption most likely to change the work.
-  // A named measure or an already specified design audience takes precedence.
-  if (level === "研究" && festival.test(text) && income.test(text) &&
-    !/净收|到手|扣除|家庭|利润|工资|务工|商户|村集体|可支配/.test(text)) {
+  // A broad “take a look” request benefits from one scope confirmation.
+  if (/帮我看看|帮我了解一下|先看看/.test(text) && sites(text).length) {
+    const place = sites(text)[0];
+    return { ask: `这次先盘点${place}的现状吗？`, choices: [`只看${place}的现状和资料缺口。`] };
+  }
+
+  // Ask one high-level confirmation only when the brief is genuinely open.
+  // The user can answer freely when none of the broad directions fits.
+  if (connection.test(text) && /湘江|江岸|滨江|山江|江山/.test(text) &&
+      !choice.test(text) && !people.test(text) && !journey.test(text) &&
+      !/文化|历史|生态|水系|视线|导览/.test(text)) {
     return {
-      ask: "你想把本村务工家庭扣除新增成本后的净收入，作为判断增收的标准吗？",
-      choices: ["核对本村务工家庭扣除新增成本后的净收入变化。"],
+      ask: "这次山与江的研究，重点是居民出行与空间联系吗？",
+      choices: ["按居民出行、空间联系、文化理解和生态水系综合判断。"],
     };
   }
-  if (choice.test(text) || causes.test(text) || people.test(text) ||
-    /无障碍|生态|历史|文化|水质|水系|慢行|保护|导览|步行|公交|蓝图|原型|路线|文案|共创|风险|运营|评估|监测|社会效益|社会影响|社会价值/.test(text))
-    return done;
-  if (connection.test(text) && /湘江|江岸|滨江|山江|江山/.test(text)) {
+  if (festival.test(text) && income.test(text) &&
+      !/净收入|到手|扣除|成本|利润|工资|务工|商户|村集体|可支配/.test(text)) {
     return {
-      ask: "你说的山与江的联系，是想优先改善居民从山脚步行到江边的体验吗？",
-      choices: ["优先改善居民从山脚步行到江边的体验。"],
+      ask: "这次要把居民扣除新增成本后的实际净收入作为增收标准吗？",
+      choices: ["核对居民扣除新增成本后的实际净收入变化。"],
     };
   }
-  if (festival.test(text) && !/知名度|品牌|客流|客源|就业|岗位|收入|增收|成本/.test(text)) {
+  if (festival.test(text) && !creation.test(text) && !income.test(text) &&
+      !/知名度|品牌|客流|客源|就业|岗位|收入|增收|成本|生态|承载|空间/.test(text)) {
     return {
-      ask: "这次活动想优先增加本地居民的收入吗？",
-      choices: ["优先增加本地居民的收入。"],
+      ask: "这次活动研究，重点放在居民收益上吗？",
+      choices: ["综合比较居民收益、生态承载和空间运营条件。"],
     };
   }
-  if (level === "设计" && !/指引|告示|通知|台阶|入口|接驳|试点|停车|设施|景观|排班|服务|产品|画布|工作坊|脚本|故事板|分镜|界面|样稿|双钻|设计思维/.test(text)) {
+  if (level === "设计" && !choice.test(text) && !people.test(text) &&
+      !/指引|告示|通知|台阶|入口|接驳|试点|停车|设施|景观|排班|服务|产品|画布|工作坊|脚本|故事板|分镜|界面|样稿|双钻|设计思维|原型|方案/.test(text)) {
     return {
-      ask: "这次设计想先解决附近居民日常使用这里的不便吗？",
-      choices: ["优先改善附近居民的日常使用体验。"],
+      ask: "这个设计任务最先要改善的是附近人的日常使用体验吗？",
+      choices: ["由 AI 综合判断最需要优先解决的设计问题。"],
     };
   }
-  if ((level === "研究" && !research.test(text) && !/研究.{1,8}(影响|成效|客流)|访谈|资产|反馈|治理|论证|检验|证据/.test(text)) ||
-    /有什么问题|研究什么|从哪入手/.test(text)) {
+  if (level === "研究" && !research.test(text) && !choice.test(text) &&
+      !creation.test(text) && !income.test(text) &&
+      !/研究|影响|成效|客流|访谈|资产|反馈|治理|论证|检验|证据|原因|问题/.test(text)) {
     return {
-      ask: "你是想先了解这里的现状和资料缺口吗？",
-      choices: ["只看现状和资料缺口。"],
+      ask: "这次先从现状和资料缺口开始研究吗？",
+      choices: ["由 AI 从资料中判断最值得深入的研究方向。"],
     };
   }
   return done;
@@ -176,12 +183,18 @@ function recommend(text: string, design: boolean): Frame["methods"] {
   return shortlist(...chosen);
 }
 
+export const XIANGJIANG_MOUNTAINS = [
+  "书堂山", "麻潭山", "鹅羊山", "秀峰山", "谷山", "岳麓山",
+  "凤凰山", "天马山", "狮峰山", "大王山", "昭山",
+] as const;
+
 function sites(text: string) {
-  const names: string[] = Object.values(ranges)
-    .filter(r => [...text.matchAll(r.names)].length)
-    .map(r => r.name);
+  const names = XIANGJIANG_MOUNTAINS.filter(name =>
+    text.includes(name) || (name === "岳麓山" && /岳鹿山|嶽麓山|麓山景区/.test(text)) ||
+    (name === "鹅羊山" && /鵝羊山|鹅杨山/.test(text)),
+  ).map(String);
   if (/黑[麋糜][峰峯]/.test(text)) names.push("黑麋峰");
-  return names;
+  return [...new Set(names)];
 }
 
 export function frame(question: string, clarification = ""): Frame {

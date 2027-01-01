@@ -7,8 +7,11 @@ import "./map.css";
 
 type Props = {
   local: boolean; personal:boolean; hasMap:boolean; native:string; busy:boolean; hidden:boolean;
+  panelOpen?: boolean;
   current:string; hasReport:boolean; hasRun:boolean;
-  submit:(question:string)=>void; open: (page:"graph"|"result"|"history")=>void;
+  submit:(question:string, mountains?:string[])=>void;
+  onMountains?: (mountains:string[])=>void;
+  open: (page:"graph"|"result"|"history")=>void;
 };
 
 // The map is a standalone HTML distribution built by the companion project.
@@ -45,8 +48,7 @@ export default function MapBridge(props:Props) {
     if(!doc) return;
     const form=doc.querySelector<HTMLFormElement>("#question");
     const field=form?.querySelector("textarea");
-    const nav=doc.querySelector("header nav");
-    if(!form || !field || !nav) {queueMicrotask(()=>setFallback(true));return;}
+    if(!form || !field) {queueMicrotask(()=>setFallback(true));return;}
     const el=(parent:Element,tag:string,cls:string)=>{
       const part=doc.createElement(tag);part.className=cls;parent.append(part);return part;
     };
@@ -63,20 +65,21 @@ export default function MapBridge(props:Props) {
     el(holder,"span","").textContent=classic?"保留原有地图研究流程":props.local||props.personal?
       (props.local?"DeepSeek":"个人模型")+" · 按量计费，最多 9 次调用":"按题选用方法和岗位";
     button(holder,"研究记录",()=>latest.current.open("history"));
-    const graph=button(nav,"研究图谱",()=>latest.current.open("graph"));
-    graph.dataset.live=props.busy?"yes":"no";
-    const answer=button(nav,"研究成果",()=>latest.current.open("result"));
-    answer.disabled=!props.hasReport;
     const send=(ev:Event)=>{
       if(ev.target!==form || classic) return;
       ev.preventDefault();ev.stopImmediatePropagation();
       const text=field.value.trim();
       if(!text) {field.focus();return;}
       const where=doc.querySelector("#where")?.parentElement?.title;
+      const names = ["书堂山","麻潭山","鹅羊山","秀峰山","谷山","岳麓山","凤凰山","天马山","狮峰山","大王山","昭山"];
+      const selected = names.filter(name => (where||"").includes(name));
+      const shown = doc.querySelector("#where")?.textContent || "";
+      const scope = selected.length ? selected : /11\s*座山|全域/.test(shown+where) ? names : [];
+      latest.current.onMountains?.(scope);
       const hasPlace = /黑[麋糜]峰|爱晚亭|岳麓书院|沿岸|沿江|座山|全域/.test(text) ||
         Object.values(ranges).some(m=>text.match(m.names));
       const q=where && !hasPlace && !/选择地点/.test(where) ? where+"，"+text : text;
-      latest.current.submit(q);
+      latest.current.submit(q,scope);
     };
     doc.addEventListener("submit",send,true);
     // Preserve the map's public study, design, survey and account dialogs.
@@ -86,7 +89,7 @@ export default function MapBridge(props:Props) {
     };
     doc.addEventListener("click",toTop,true);
     return ()=>{doc.removeEventListener("submit",send,true);doc.removeEventListener("click",toTop,true);
-      for(const el of [style,holder,graph,answer])el.remove();};
+      for(const el of [style,holder])el.remove();};
   },[doc,classic,props.local,props.personal,props.busy,props.hasReport]);
 
   useEffect(()=>{
@@ -100,7 +103,20 @@ export default function MapBridge(props:Props) {
     }
   },[question,native,doc,classic]);
 
-  return <div className="xp-map" aria-hidden={props.hidden} inert={props.hidden}>
+  useEffect(()=>{
+    if(!doc) return;
+    const names = ["书堂山","麻潭山","鹅羊山","秀峰山","谷山","岳麓山","凤凰山","天马山","狮峰山","大王山","昭山","黑麋峰"];
+    const listener = (event:Event) => {
+      const name=(event as CustomEvent<string>).detail;
+      if(!names.includes(name)) return;
+      const field=doc.querySelector<HTMLTextAreaElement>("#question textarea");
+      if(field) { field.value=name; field.dispatchEvent(new Event("input",{bubbles:true})); }
+    };
+    window.addEventListener("xj-focus-mountain",listener);
+    return ()=>window.removeEventListener("xj-focus-mountain",listener);
+  },[doc]);
+
+  return <div className="xp-map" aria-hidden={false}>
     {!fallback && source && <iframe ref={target} src={source} title="湘江三维地图"
       onLoad={()=>{const d=target.current?.contentDocument;if(d && d.URL!=="about:blank") setDoc(d);}}/>}
     {fallback && <div className="xp-fallback">
@@ -116,7 +132,7 @@ export default function MapBridge(props:Props) {
         <button onClick={()=>props.open("history")}>研究记录</button>
       </section>
     </div>}
-    {props.hasRun && !props.hidden && <button className="xp-return" onClick={()=>props.open(props.hasReport?"result":"graph")}>
+    {props.hasRun && props.panelOpen && <button className="xp-return" onClick={()=>props.open(props.hasReport?"result":"graph")}>
       {props.busy?"查看正在进行的研究":props.hasReport?"回到研究成果":"回到研究图谱"} ↗</button>}
   </div>;
 }

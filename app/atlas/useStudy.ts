@@ -10,6 +10,7 @@ import { receive, markdown } from "@/src/design-pm/trace";
 import type { PMEvent } from "@/src/design-pm/types";
 
 export type Access = {account:string;personal:Personal} | null;
+const HISTORY_KEY = "xiangjiang2035.design-pm.history.v1";
 type Job = {mode:"live"|"play"|"lookup"; controller:AbortController; final?:Study;
   hold?:Promise<void>;resume?:()=>void};
 
@@ -39,12 +40,35 @@ export function download(study:Study) {
 
 export function useStudy(local:boolean,access:Access) {
   const [study,setStudy]=useState<Study>();
-  const [past,setPast]=useState<Study[]>([]);
+  const [past,setPast]=useState<Study[]>(()=>{
+    if(typeof window==="undefined") return [];
+    try {
+      const raw=localStorage.getItem(HISTORY_KEY);
+      const parsed=raw ? JSON.parse(raw) as Study[] : [];
+      return Array.isArray(parsed) ? parsed.slice(0,10) : [];
+    } catch { return []; }
+  });
   const [mode,setMode]=useState<Job["mode"]>();
   const [notice,setNotice]=useState("");
   const [clock,setClock]=useState(0);
   const [paused,setPaused]=useState(false);
   const job=useRef<Job|null>(null);
+  const persist = (items:Study[]) => {
+    const next=items.slice(0,10);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* unavailable storage does not block a run */ }
+    void fetch("/design-pm-history", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(next) }).catch(()=>{});
+  };
+  useEffect(()=>{
+    let active=true;
+    void fetch("/design-pm-history", { cache:"no-store" }).then(res=>res.ok?res.json():[]).then((data:unknown)=>{
+      if(active && Array.isArray(data) && data.length) {
+        const parsed=data as Study[];
+        setPast(parsed.slice(0,10));
+        try { localStorage.setItem(HISTORY_KEY, JSON.stringify(parsed.slice(0,10))); } catch { /* ignore */ }
+      }
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[]);
   useEffect(()=>()=>{job.current?.controller.abort();job.current?.resume?.();job.current=null;},[]);
   useEffect(()=>{
     if(mode!=="live" && mode!=="lookup") return;
@@ -88,11 +112,12 @@ export function useStudy(local:boolean,access:Access) {
       j.mode==="live"?"研究已停止，已发出的请求可能计费。":"已停止检索。"}}) : s);
   }
 
-  async function start(question:string,clarification:string,lookup=false) {
+  async function start(question:string,clarification:string,lookup=false,mountains:string[] = [], enhanced=true,
+    settings:{model?:string;temperature?:number} = {}) {
     if(!lookup && !local && !access) return;
     const j=begin(lookup?"lookup":"live");
     if(!j) return;
-    const model=lookup?"":local?"deepseek-flash":access!.personal.model;
+    const model=lookup?"":local?"deepseek-chat":access!.personal.model;
     let current=fresh(question,clarification,model,lookup?"仅查资料":"实时研究");
     setStudy(current);
     const then=performance.now();
@@ -104,7 +129,7 @@ export function useStudy(local:boolean,access:Access) {
       setStudy(current);
       if(event.type==="done") {
         const complete=current;
-        setPast(s=>[complete,...s].slice(0,10));
+        setPast(s=>{const next=[complete,...s].slice(0,10);persist(next);return next;});
       }
     };
     try {
@@ -112,7 +137,10 @@ export function useStudy(local:boolean,access:Access) {
       const response=await fetch("/atlas-api",{
         method:"POST",cache:"no-store",signal:j.controller.signal,
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({action,question,clarification,includeExamples:true,...(action==="design-pm"?access:{})}),
+        body:JSON.stringify({action,question,clarification,mountains,includeExamples:true,
+          includeClassics:enhanced, webSearch:enhanced, teamSearch:enhanced,
+          ...(local ? settings : {}),
+          ...(action==="design-pm"?access:{})}),
       });
       if(lookup){
         const data=await response.json();
@@ -150,3 +178,4 @@ export function useStudy(local:boolean,access:Access) {
   const ms=mode==="live"||mode==="lookup"?clock:study?.steps.at(-1)?.ms??0;
   return {study,past,mode,notice,ms,stop,start,play,pause,paused};
 }
+

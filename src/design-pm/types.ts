@@ -18,7 +18,7 @@ export type Task = {
 export type Plan = {
   question: string; strategy: string; method: string; why: string; stop: string; tasks: Task[];
 };
-export type Evidence = {id: string; title: string; url: string; excerpt: string; direction: string};
+export type Evidence = {id: string; title: string; url: string; excerpt: string; direction: string; sourceType?: "本地史料/知识库" | "团队公开库" | "联网检索"};
 export type Paper = { text: string; cites: string[] };
 export type Revision = {
   originalQuestion: string;
@@ -34,6 +34,7 @@ export type Review = {
 };
 export type Context = {
   question: string; clarification: string; frame: Frame; sources: Evidence[];
+  places?: string[];
   sourceNote?: string;
 };
 export type Example = {
@@ -51,3 +52,4 @@ export type PMEvent =
   | {type:"dispatch"; task:Task; reason:string; decision:string; reframe?: string}
   | {type:"done"; review:Review}
   | {type:"error"; message:string};
+

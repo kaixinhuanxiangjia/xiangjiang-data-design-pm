@@ -18,7 +18,7 @@ type Access =
   | { action: "register"; name: string };
 
 const deepseek = providers[0][1];
-const defaultModel = "deepseek-flash";
+const defaultModel = "deepseek-chat";
 
 async function access(body: Access, signal?: AbortSignal): Promise<Session> {
   const response = await fetch("/atlas-api", {
