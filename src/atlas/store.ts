@@ -5,8 +5,27 @@ import { DatabaseSync } from "node:sqlite";
 import type { Report } from "./research";
 
 let instance: DatabaseSync | undefined;
+let closeQueued = false;
+function releaseWhenIdle() {
+  if (closeQueued) return;
+  closeQueued = true;
+  queueMicrotask(() => {
+    closeQueued = false;
+    const connection = instance;
+    if (!connection || connection.isTransaction) return;
+    instance = undefined;
+    try {
+      connection.close();
+    } catch {
+      // The handle may already have been released by a concurrent request.
+    }
+  });
+}
 function db() {
-  if (instance) return instance;
+  if (instance) {
+    releaseWhenIdle();
+    return instance;
+  }
   const root =
     process.env.STUDIO_DATA_DIR || join(process.cwd(), ".data", "agent-studio");
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -20,6 +39,7 @@ function db() {
  CREATE INDEX IF NOT EXISTS gallery ON studies(shared,created DESC);
  CREATE TABLE IF NOT EXISTS surveys(reader TEXT NOT NULL REFERENCES readers(id),task TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(reader,task));`);
   instance = connection;
+  releaseWhenIdle();
   return connection;
 }
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");

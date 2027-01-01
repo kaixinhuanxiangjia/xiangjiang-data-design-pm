@@ -10,8 +10,32 @@ const directory =
   process.env.STUDIO_DATA_DIR ||
   path.join(process.cwd(), ".data", "agent-studio");
 let connection: DatabaseSync | undefined;
+let closeQueued = false;
+
+// The route handlers use the synchronous SQLite API. Release the handle at the
+// end of the current turn so Windows can remove temporary test volumes and a
+// later request can still reopen the same database safely.
+function releaseWhenIdle() {
+  if (closeQueued) return;
+  closeQueued = true;
+  queueMicrotask(() => {
+    closeQueued = false;
+    const db = connection;
+    if (!db || db.isTransaction) return;
+    connection = undefined;
+    try {
+      db.close();
+    } catch {
+      // A concurrent request may already have closed the handle.
+    }
+  });
+}
+
 function database() {
-  if (connection) return connection;
+  if (connection) {
+    releaseWhenIdle();
+    return connection;
+  }
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(directory, "training.sqlite"));
   db.exec(`PRAGMA busy_timeout=5000;
@@ -30,6 +54,7 @@ function database() {
     );
   }
   connection = db;
+  releaseWhenIdle();
   return db;
 }
 export function workspace(agent: Agent): Workspace {
