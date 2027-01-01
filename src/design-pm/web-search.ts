@@ -43,7 +43,7 @@ async function json(url: string, signal: AbortSignal, init: FetchInit = {}): Pro
   return JSON.parse(text);
 }
 
-const clean = (value: unknown, max = 1000) => typeof value === "string" ? value.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'").replace(/&#x([\da-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 10))).replace(/\s+/g, " ").trim().slice(0, max) : "";
+const clean = (value: unknown, max = 1000) => typeof value === "string" ? value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'").replace(/&#x([\da-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 10))).replace(/\s+/g, " ").trim().slice(0, max) : "";
 const safeUrl = (value: unknown) => {
   if (typeof value !== "string") return "";
   try {
@@ -147,6 +147,64 @@ async function bing(query: string, signal: AbortSignal, news = false): Promise<W
   return bingHits(html, news);
 }
 
+function xmlTag(block: string, tag: string) {
+  const match = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "i"));
+  return clean(match?.[1] ?? "", 1400);
+}
+
+export function rssHits(xml: string): WebHit[] {
+  const items = xml.match(/<item\b[\s\S]*?<\/item>/gi) ?? [];
+  return items.flatMap((item) => {
+    const title = xmlTag(item, "title");
+    const excerpt = xmlTag(item, "description") || xmlTag(item, "summary");
+    const url = safeUrl(xmlTag(item, "link") || xmlTag(item, "guid"));
+    return title && excerpt ? [{ title: title.slice(0, 160), url, excerpt: excerpt.slice(0, 1000), sourceType: "联网检索" as const }] : [];
+  }).slice(0, 8);
+}
+
+async function bingNewsRss(query: string, signal: AbortSignal): Promise<WebHit[]> {
+  const params = new URLSearchParams({ q: query, format: "rss", setlang: "zh-Hans", cc: "CN" });
+  const response = await request(`https://www.bing.com/news/search?${params}`, { headers: { accept: "application/rss+xml,application/xml,text/xml", "user-agent": "Mozilla/5.0 (compatible; XiangjiangData/1.0)" }, redirect: "error", cache: "no-store" }, signal);
+  if (!response.ok) throw new Error(`Bing News RSS ${response.status}`);
+  const xml = await response.text();
+  if (xml.length > 5 * 1024 * 1024) throw new Error("Bing News RSS response too large");
+  return rssHits(xml);
+}
+
+async function googleNewsRss(query: string, signal: AbortSignal): Promise<WebHit[]> {
+  const params = new URLSearchParams({ q: query, hl: "zh-CN", gl: "CN", ceid: "CN:zh-Hans" });
+  const response = await request(`https://news.google.com/rss/search?${params}`, { headers: { accept: "application/rss+xml,application/xml,text/xml", "user-agent": "Mozilla/5.0 (compatible; XiangjiangData/1.0)" }, redirect: "error", cache: "no-store" }, signal);
+  if (!response.ok) throw new Error(`Google News RSS ${response.status}`);
+  const xml = await response.text();
+  if (xml.length > 5 * 1024 * 1024) throw new Error("Google News RSS response too large");
+  return rssHits(xml);
+}
+
+const stopTerms = new Set(["的", "与", "和", "及", "如何", "哪些", "哪个", "哪一座", "国内外", "近期", "研究", "案例", "相关", "一个"]);
+function coreTerms(queries: string[]) {
+  const terms = new Set<string>();
+  for (const query of queries) {
+    for (const chunk of query.normalize("NFKC").toLowerCase().split(/[\s,，、。；;:：/]+/)) {
+      if (chunk.length < 2 || stopTerms.has(chunk)) continue;
+      terms.add(chunk);
+      if (/^[\u4e00-\u9fff]+$/.test(chunk)) {
+        for (let index = 0; index < chunk.length - 1; index++) {
+          const pair = chunk.slice(index, index + 2);
+          if (!stopTerms.has(pair)) terms.add(pair);
+        }
+      }
+    }
+  }
+  return [...terms];
+}
+
+export function relevanceScore(hit: Pick<WebHit, "title" | "excerpt">, queries: string[]) {
+  const terms = coreTerms(queries);
+  if (!terms.length) return 1;
+  const text = `${hit.title} ${hit.excerpt}`.normalize("NFKC").toLowerCase();
+  return terms.reduce((score, term) => score + (text.includes(term) ? (term.length >= 3 ? 2 : 1) : 0), 0);
+}
+
 function normaliseQueries(query: string | string[], options: WebSearchOptions): string[] {
   const values = [...(Array.isArray(query) ? query : [query]), ...(options.queries ?? [])];
   return [...new Set(values.map((value) => value.trim().slice(0, 500)).filter(Boolean))].slice(0, 8);
@@ -159,12 +217,13 @@ export async function webSearch(query: string | string[], signal: AbortSignal, l
   if (!queries.length) return [];
   const limit = Math.max(1, Math.min(options.limit ?? 12, 50));
   const child = AbortSignal.any([signal, AbortSignal.timeout(Math.max(500, options.timeoutMs ?? 7000))]);
-  const jobs = queries.flatMap((q) => [wikipedia(q, child), duck(q, child), bing(q, child), bing(q, child, true), tavily(q, child), bocha(q, child), hunyuan(q, child)]);
+  const jobs = queries.flatMap((q) => [wikipedia(q, child), duck(q, child), bing(q, child), bing(q, child, true), bingNewsRss(q, child), googleNewsRss(q, child), tavily(q, child), bocha(q, child), hunyuan(q, child)]);
   const results = await Promise.allSettled(jobs);
   const seen = new Set<string>(), merged: WebHit[] = [];
   for (const result of results) {
     if (result.status !== "fulfilled") continue;
     for (const hit of result.value) {
+      if (relevanceScore(hit, queries) <= 0) continue;
       const key = `${hit.title}|${hit.url}|${hit.excerpt.slice(0, 120)}`.normalize("NFKC").replace(/\s+/g, "");
       if (!key || seen.has(key)) continue;
       seen.add(key);

@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import tiles from "../../user-atlas/geo.json";
 import transit from "../../user-atlas/transit.json";
 import { ranges, mountains, type Mountain } from "../agent-studio/mountains";
-import { unproject } from "../experience/geo";
+import { project, unproject } from "../experience/geo";
+import { makeGrid, slope as slopeGrid, type TileData } from "../../user-atlas/analysis";
 
 type Tile = (typeof tiles)[keyof typeof tiles];
 type StopTuple = [number, string, string, number, number];
@@ -31,6 +32,7 @@ export type AnchorPoint = {
   name: string;
   kind: "入口" | "地标" | "交通节点" | "地图要素";
   coordinates: Coordinate;
+  tileAt: [number, number];
   distanceMeters: number;
   source: string;
   precision: "公开底图";
@@ -42,8 +44,15 @@ export type TerrainProfile = {
   elevationMeanMeters: number;
   reliefMeters: number;
   sampleCount: number;
+  flatRatioUnder8Deg: number;
+  gentleRatio8To15Deg: number;
+  steepRatioOver25Deg: number;
   source: string;
 };
+export type SlopeStats = Pick<
+  TerrainProfile,
+  "flatRatioUnder8Deg" | "gentleRatio8To15Deg" | "steepRatioOver25Deg"
+>;
 
 export type MountainSpatialProfile = {
   mountain: string;
@@ -56,6 +65,7 @@ export type MountainSpatialProfile = {
     gridHeight: number;
   };
   terrain: TerrainProfile;
+  slope: SlopeStats;
   transitStops: SpatialStop[];
   anchors: AnchorPoint[];
   sources: string[];
@@ -97,6 +107,18 @@ function centerFor(tile: Tile): Coordinate {
   if (!("point" in tile)) throw new Error("指定山体缺少底图中心点");
   return unproject([tile.point[0] * 10, tile.point[1] * 10]);
 }
+
+/** Convert WGS84 coordinates into the local kilometre coordinates used by user-atlas. */
+export function coordinateToTileAt(mountain: string, coordinates: Coordinate): [number, number] | undefined {
+  const key = resolveMountain(mountain);
+  if (!key) return undefined;
+  const tile = tiles[key];
+  if (!("x" in tile) || !("z" in tile)) return undefined;
+  const [x, z] = project(coordinates);
+  return [x / 10 - tile.x, z / 10 - tile.z];
+}
+
+export const toTileAt = coordinateToTileAt;
 
 function distanceMeters(a: Coordinate, b: Coordinate) {
   const dx = (b[0] - a[0]) * 111320 * COS_LAT;
@@ -144,12 +166,26 @@ function terrain(tile: Tile): TerrainProfile {
     max = Math.max(max, value);
     sum += value;
   }
+  const grid = makeGrid(tile as TileData);
+  const slopes = slopeGrid(grid);
+  let flat = 0;
+  let gentle = 0;
+  let steep = 0;
+  for (const value of slopes) {
+    if (value <= 8) flat++;
+    if (value > 8 && value <= 15) gentle++;
+    if (value >= 25) steep++;
+  }
+  const slopeCount = slopes.length || 1;
   return {
     elevationMinMeters: Number(min.toFixed(1)),
     elevationMaxMeters: Number(max.toFixed(1)),
     elevationMeanMeters: Number((sum / sampleCount).toFixed(1)),
     reliefMeters: Number((max - min).toFixed(1)),
     sampleCount,
+    flatRatioUnder8Deg: Number((flat / slopeCount).toFixed(4)),
+    gentleRatio8To15Deg: Number((gentle / slopeCount).toFixed(4)),
+    steepRatioOver25Deg: Number((steep / slopeCount).toFixed(4)),
     source: DEM_SOURCE,
   };
 }
@@ -173,7 +209,7 @@ function nearbyStops(center: Coordinate, limit = 8): SpatialStop[] {
     .slice(0, limit);
 }
 
-function nearbyAnchors(center: Coordinate, tile: Tile, limit = 8): AnchorPoint[] {
+function nearbyAnchors(center: Coordinate, tile: Tile, mountainKey: string, limit = 8): AnchorPoint[] {
   if (!("X" in tile) || !("Z" in tile)) return [];
   const radius = Math.max(tile.X, tile.Z) * 500 + 1500;
   const candidates = loadFeatures()
@@ -182,11 +218,14 @@ function nearbyAnchors(center: Coordinate, tile: Tile, limit = 8): AnchorPoint[]
       const coordinates = geometryPoint(feature.geometry);
       if (!name || !coordinates) return undefined;
       const distance = distanceMeters(center, coordinates);
+      const tileAt = coordinateToTileAt(tile.name, coordinates);
+      if (!tileAt) return undefined;
       return {
-        id: `osm-${(feature.id || name).replaceAll("/", "-")}`,
+        id: `osm-${mountainKey}-${(feature.id || name).replaceAll("/", "-")}`,
         name,
         kind: anchorKind(name, feature.properties || {}),
         coordinates,
+        tileAt,
         distanceMeters: Math.round(distance),
         source: `https://www.openstreetmap.org/${feature.id || ""}`.replace(/\/$/, ""),
         precision: "公开底图" as const,
@@ -204,8 +243,8 @@ function nearbyAnchors(center: Coordinate, tile: Tile, limit = 8): AnchorPoint[]
   for (const candidate of candidates) {
     if (names.has(candidate.name)) continue;
     names.add(candidate.name);
-    const { id, name, kind, coordinates, distanceMeters, source, precision } = candidate;
-    unique.push({ id, name, kind, coordinates, distanceMeters, source, precision });
+    const { id, name, kind, coordinates, tileAt, distanceMeters, source, precision } = candidate;
+    unique.push({ id, name, kind, coordinates, tileAt, distanceMeters, source, precision });
     if (unique.length >= limit) break;
   }
   return unique;
@@ -217,19 +256,24 @@ export function queryMountainSpatialProfile(mountainNames: string[]): MountainSp
     if (!key) return [];
     const tile = tiles[key];
     const center = centerFor(tile);
-    const anchors = nearbyAnchors(center, tile);
+    const anchors = nearbyAnchors(center, tile, key);
     const stops = nearbyStops(center);
-    const fallbackAnchors = anchors.length
-      ? anchors
-      : stops.slice(0, 3).map((stop) => ({
-          id: `transit-${stop.id}`,
+    const transitAnchors = stops.slice(0, 3).map((stop) => ({
+          id: `transit-${key}-${stop.id}`,
           name: stop.name,
           kind: "交通节点" as const,
           coordinates: stop.coordinates,
           distanceMeters: stop.distanceMeters,
           source: stop.source,
+          tileAt: coordinateToTileAt(ranges[key].name, stop.coordinates) ?? [0, 0],
           precision: "公开底图" as const,
         }));
+    const anchorIds = new Set(anchors.map((anchor) => anchor.id));
+    const fallbackAnchors = [
+      ...anchors,
+      ...transitAnchors.filter((anchor) => !anchorIds.has(anchor.id)),
+    ].slice(0, 8);
+    const terrainProfile = terrain(tile);
     return [
       {
         mountain: ranges[key].name,
@@ -241,7 +285,12 @@ export function queryMountainSpatialProfile(mountainNames: string[]): MountainSp
           gridWidth: tile.w,
           gridHeight: tile.h,
         },
-        terrain: terrain(tile),
+        terrain: terrainProfile,
+        slope: {
+          flatRatioUnder8Deg: terrainProfile.flatRatioUnder8Deg,
+          gentleRatio8To15Deg: terrainProfile.gentleRatio8To15Deg,
+          steepRatioOver25Deg: terrainProfile.steepRatioOver25Deg,
+        },
         transitStops: stops,
         anchors: fallbackAnchors,
         sources: [DEM_SOURCE, TRANSIT_SOURCE, GEO_SOURCE],

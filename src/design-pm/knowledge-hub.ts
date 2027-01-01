@@ -71,6 +71,46 @@ const corpus = (item: TeamEntry) =>
     .map((value) => safeText(value, 2000))
     .join(" ");
 
+const dimensionAliases: Record<string, string[]> = {
+  constraints: ["constraints", "约束"],
+  "约束": ["constraints", "约束"],
+  connectivity: ["connectivity", "连接"],
+  "连接": ["connectivity", "连接"],
+  resources: ["resources", "资源"],
+  "资源": ["resources", "资源"],
+  business: ["business", "业态"],
+  "业态": ["business", "业态"],
+  feedback: ["feedback", "反馈"],
+  "反馈": ["feedback", "反馈"],
+  valuation: ["valuation", "产业估值"],
+  "产业估值": ["valuation", "产业估值"],
+  audit: ["audit", "来源审核"],
+  "来源审核": ["audit", "来源审核"],
+  gaps: ["gaps", "缺口分析"],
+  "缺口分析": ["gaps", "缺口分析"],
+  spatial: ["spatial", "空间可视化"],
+  "空间可视化": ["spatial", "空间可视化"],
+};
+
+const hillAliases: Record<string, string[]> = {
+  "岳麓山": ["岳麓山", "岳麓书院", "爱晚亭", "湖南大学", "东方红广场", "朱张渡", "牌楼口"],
+  "大王山": ["大王山", "巴溪洲", "湘江欢乐城", "曾国藩墓", "桐溪寺"],
+  "书堂山": ["书堂山", "铜官窑", "欧阳询", "读书台"],
+  "天马山": ["天马山", "汉王陵", "长沙王陵"],
+  "谷山": ["谷山", "汉王陵", "长沙王陵"],
+  "昭山": ["昭山", "山市晴岚", "潇湘八景"],
+  "鹅羊山": ["鹅羊山", "鹅羊"],
+  "秀峰山": ["秀峰山"],
+  "麻潭山": ["麻潭山", "丁字湾"],
+  "凤凰山": ["凤凰山"],
+  "狮峰山": ["狮峰山"],
+};
+
+const normalizeCorpus = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+const expandDimension = (value: string) => dimensionAliases[value.normalize("NFKC").toLowerCase()] ?? [value];
+const expandHill = (value: string) => hillAliases[value.normalize("NFKC")] ?? [value];
+const queryTokens = (value: string) => value.normalize("NFKC").toLowerCase().split(/[\s,，、。；;:：/]+/).filter((term) => term.length > 1);
+
 function dataPath() {
   return process.env.TEAM_KNOWLEDGE_PATH || path.join(process.cwd(), ".data", "team-knowledge.json");
 }
@@ -133,14 +173,26 @@ function trainingKnowledge(): TeamEntry[] {
   }
 }
 
-function matchEntry(item: TeamEntry, mountains: string[], dimensions: string[], query: string) {
-  const text = corpus(item);
-  if (!text) return false;
-  const hillMatch = !mountains.length || mountains.some((hill) => text.includes(hill));
-  const dimensionMatch = !dimensions.length || dimensions.some((dimension) => text.includes(dimension));
-  const queryTerms = query.normalize("NFKC").split(/[\s,，、。；;]+/).filter((term) => term.length > 1);
-  const queryMatch = !queryTerms.length || queryTerms.some((term) => text.includes(term));
-  return hillMatch && dimensionMatch && queryMatch;
+/** Return a relevance score. Zero means the entry is outside the requested scope. */
+export function matchEntry(item: TeamEntry, mountains: string[], dimensions: string[], query: string) {
+  const text = normalizeCorpus(corpus(item));
+  if (!text) return 0;
+  let score = 0;
+  if (mountains.length) {
+    const hillTokens = mountains.flatMap(expandHill).map(normalizeCorpus);
+    const matches = hillTokens.filter((token) => text.includes(token));
+    if (!matches.length) return 0;
+    score += Math.max(...matches.map((token) => token.length >= 4 ? 10 : 6));
+  }
+  if (dimensions.length) {
+    const dimensionTokens = dimensions.flatMap(expandDimension).map(normalizeCorpus);
+    const matches = dimensionTokens.filter((token) => text.includes(token));
+    if (matches.length) score += 6 + Math.min(4, matches.length);
+  }
+  const terms = queryTokens(query).map(normalizeCorpus);
+  for (const term of terms) if (term && text.includes(term)) score += 3 + Math.min(3, term.length / 4);
+  if (!score && !mountains.length && !dimensions.length && !terms.length) return 1;
+  return score;
 }
 
 function toEvidence(item: TeamEntry, index: number, source: HubSource): HubEvidence | undefined {
@@ -216,7 +268,9 @@ export async function queryKnowledgeHub(input: KnowledgeHubQuery = {}): Promise<
   const team = readTeamKnowledge();
   const training = trainingKnowledge();
   [...team.map((item) => ({ item, source: "team-knowledge" as const })), ...training.map((item) => ({ item, source: "training.sqlite" as const }))]
-    .filter(({ item }) => matchEntry(item, mountains, dimensions, question))
+    .map((entry, index) => ({ ...entry, index, score: matchEntry(entry.item, mountains, dimensions, question) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
     .flatMap(({ item, source }, index) => [toEvidence(item, index, source)])
     .forEach((item) => item && evidence.push(item));
   if (question || mountains.length || dimensions.length) {
@@ -248,7 +302,7 @@ export async function queryKnowledgeHub(input: KnowledgeHubQuery = {}): Promise<
       url: item.url,
       excerpt: item.excerpt,
       source: "web",
-      sourceType: item.sourceType || "本地史料/知识库",
+      sourceType: item.sourceType || "联网检索",
     }));
   }
   const unique = new Map<string, HubEvidence>();
@@ -263,6 +317,7 @@ export async function queryKnowledgeHub(input: KnowledgeHubQuery = {}): Promise<
   const selected: HubEvidence[] = [];
   const pinnedSources = [
     ...(mountains.length ? ["spatial" as const] : []),
+    ...((question || mountains.length || dimensions.length) ? ["classics" as const] : []),
     ...(input.includeWeb ? ["web" as const] : []),
   ];
   for (const source of pinnedSources) {

@@ -1,6 +1,8 @@
 node_modules/
 .next/
 /\.next-stale/
+AGENTS.md
+CLAUDE.md
 out/
 coverage/
 *.log

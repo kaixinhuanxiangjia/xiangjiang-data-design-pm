@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { queryKnowledgeHub, readTeamKnowledge } from "@/src/design-pm/knowledge-hub";
+import { matchEntry, queryKnowledgeHub, readTeamKnowledge } from "@/src/design-pm/knowledge-hub";
 import { searchClassics, XIANGJIANG_HILLS } from "@/src/design-pm/classics";
 
 const dirs: string[] = [];
@@ -39,5 +39,12 @@ describe("knowledge hub", () => {
     const result = await queryKnowledgeHub({ mountains: ["岳麓山"], limit: 20 });
     expect(result.counts.spatial).toBeGreaterThan(0);
     expect(result.evidence.some((item) => item.source === "spatial" && item.excerpt.includes("中心坐标"))).toBe(true);
+  });
+
+  it("maps landmark aliases and English dimension IDs into ranked team evidence", () => {
+    const entry = { title: "岳麓书院开放机制", body: "会讲与湖南大学日常教学的连接", dimension: "connectivity" };
+    expect(matchEntry(entry, ["岳麓山"], ["连接"], "书院")).toBeGreaterThan(0);
+    expect(matchEntry(entry, ["大王山"], ["连接"], "书院")).toBe(0);
+    expect(matchEntry({ ...entry, title: "一般资料", body: "湖南大学" }, ["岳麓山"], ["connectivity"], "")).toBeGreaterThan(0);
   });
 });

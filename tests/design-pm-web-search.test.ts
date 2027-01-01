@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classicEvidence, searchClassics, XIANGJIANG_HILLS } from "@/src/design-pm/classics";
-import { detectSystemProxy, webSearch, webSearchQueries } from "@/src/design-pm/web-search";
+import { detectSystemProxy, relevanceScore, webSearch, webSearchQueries } from "@/src/design-pm/web-search";
 
 describe("湘江史料底库", () => {
   it("覆盖地图上的十一座正式山体", () => {
@@ -46,5 +46,24 @@ describe("可插拔联网检索", () => {
     const hits = await webSearchQueries(["岳麓山 近期规划", "岳麓山 音乐节"], new AbortController().signal, { limit: 4 });
     expect(hits.some((hit) => hit.title === "长沙规划" && hit.url === "https://example.com/plan")).toBe(true);
     expect(fetcher.mock.calls.some(([url]) => String(url).includes(encodeURIComponent("音乐节")))).toBe(true);
+  });
+  it("解析 Bing 与 Google News RSS，并过滤无关条目", async () => {
+    const rss = (title: string, link: string, description: string) => `<rss><channel><item><title>${title}</title><link>${link}</link><description><![CDATA[${description}]]></description></item></channel></rss>`;
+    const fetcher = vi.fn<typeof fetch>((url) => {
+      const text = String(url);
+      if (text.includes("bing.com/news/search")) {
+        return Promise.resolve(new Response(rss("岳麓山音乐节交通组织", "https://example.com/bing", "岳麓山周边活动交通与入口组织"), { status: 200 }));
+      }
+      if (text.includes("news.google.com/rss/search")) {
+        return Promise.resolve(new Response(rss("无关天气", "https://example.com/weather", "今日天气预报"), { status: 200 }));
+      }
+      return Promise.reject(new Error("skip"));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const hits = await webSearch("岳麓山 音乐节", new AbortController().signal, { limit: 5 });
+    expect(hits.some((hit) => hit.title.includes("岳麓山音乐节"))).toBe(true);
+    expect(hits.some((hit) => hit.title.includes("无关天气"))).toBe(false);
+    expect(relevanceScore({ title: "岳麓山音乐节", excerpt: "交通组织" }, ["岳麓山 音乐节"])).toBeGreaterThan(0);
+    expect(relevanceScore({ title: "无关天气", excerpt: "气温" }, ["岳麓山 音乐节"])).toBe(0);
   });
 });

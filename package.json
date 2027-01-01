@@ -19,6 +19,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "test": "vitest run",
+    "verify:pm": "node --import tsx scripts/verify-pm-brain.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint app src tests user-atlas",
     "build:atlas": "node --import tsx user-atlas/build.ts public/atlas --connected"
