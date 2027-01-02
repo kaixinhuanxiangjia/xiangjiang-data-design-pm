@@ -66,4 +66,23 @@ describe("可插拔联网检索", () => {
     expect(relevanceScore({ title: "岳麓山音乐节", excerpt: "交通组织" }, ["岳麓山 音乐节"])).toBeGreaterThan(0);
     expect(relevanceScore({ title: "无关天气", excerpt: "气温" }, ["岳麓山 音乐节"])).toBe(0);
   });
+  it("要求本地实体或至少两个主题词，拦截擦边论坛首页", () => {
+    expect(relevanceScore({ title: "红豆社区——广西人的网上家园", excerpt: "论坛首页" }, ["音乐节 交通"])).toBe(0);
+    expect(relevanceScore({ title: "音乐节交通组织", excerpt: "公共文化活动" }, ["音乐节 交通"])).toBeGreaterThan(0);
+    expect(relevanceScore({ title: "音乐节活动", excerpt: "论坛讨论" }, ["音乐节 交通"])).toBe(0);
+    expect(relevanceScore({ title: "岳麓山活动安排", excerpt: "活动交通待核" }, ["音乐节 交通"])).toBeGreaterThan(0);
+  });
+  it("在 limit 截断前先丢弃无关 RSS 条目", async () => {
+    const rss = `<rss><channel>
+      <item><title>红豆社区——广西人的网上家园</title><link>https://example.com/noise</link><description>论坛首页</description></item>
+      <item><title>岳麓山音乐节交通组织</title><link>https://example.com/relevant</link><description>岳麓山周边活动交通与入口组织</description></item>
+    </channel></rss>`;
+    const fetcher = vi.fn<typeof fetch>((url) => String(url).includes("bing.com/news/search")
+      ? Promise.resolve(new Response(rss, { status: 200 }))
+      : Promise.reject(new Error("skip")));
+    vi.stubGlobal("fetch", fetcher);
+    const hits = await webSearch("岳麓山 音乐节", new AbortController().signal, { limit: 1 });
+    expect(hits).toHaveLength(1);
+    expect(hits[0].url).toBe("https://example.com/relevant");
+  });
 });

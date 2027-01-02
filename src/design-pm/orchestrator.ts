@@ -32,6 +32,7 @@ export type PMPlan = {
   methods: string[];
   stopCriteria: string[];
   tasks: PMTask[];
+  modelGenerated?: boolean;
 };
 
 export type PMEvidence = HubEvidence & { id: string; taskId: string; tool: ToolId };
@@ -52,6 +53,8 @@ export type PMTaskResult = {
   spatialLayout?: SpatialLayout;
   spatialLayouts?: SpatialLayout[];
   risks?: string[];
+  /** IDs chosen by a design model from the real spatial candidate set. */
+  selectedAnchorIds?: string[];
 };
 export type Reflection = {
   decision: ReflectionDecision;
@@ -59,6 +62,7 @@ export type Reflection = {
   missingEvidence: string[];
   followUpQueries: string[];
   reframe?: string;
+  modelGenerated?: boolean;
 };
 
 export type PMEvent =
@@ -81,6 +85,7 @@ export type PMFinalReport = {
   evidence: PMEvidence[];
   plan: PMPlan;
   results: PMTaskResult[];
+  modelGenerated?: boolean;
 };
 
 export type OrchestrationInput = {
@@ -99,6 +104,45 @@ export type OrchestrationRun = { report: PMFinalReport; events: PMEvent[]; round
 type ProfileMap = Map<string, MountainSpatialProfile>;
 const q = (value: string) => value.trim().slice(0, 240);
 const unique = <T>(items: T[]) => [...new Set(items)];
+const toolIds: ToolId[] = ["team_kb", "classics", "spatial_gis", "web_search"];
+const groups: AgentGroup[] = ["研究", "设计", "评估"];
+
+function extractJson(text: string): unknown {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1];
+  const source = fenced ?? text;
+  const start = source.indexOf("{");
+  const end = source.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("模型没有返回 JSON");
+  const json = source.slice(start, end + 1);
+  try {
+    return JSON.parse(json);
+  } catch (error) {
+    // DeepSeek occasionally emits a duplicated closing quote before an array
+    // or object delimiter. Repair only that unambiguous boundary and keep all
+    // other malformed responses visible to the caller.
+    const repaired = json.replace(/""(?=\s*[,}\]])/g, '"');
+    try {
+      return JSON.parse(repaired);
+    } catch {
+      throw error;
+    }
+  }
+}
+
+function profileSummary(profile: MountainSpatialProfile) {
+  return {
+    mountain: profile.mountain,
+    center: profile.center,
+    elevation: [profile.terrain.elevationMinMeters, profile.terrain.elevationMaxMeters],
+    slope: {
+      flatUnder8: profile.slope.flatRatioUnder8Deg,
+      gentle8To15: profile.slope.gentleRatio8To15Deg,
+      steepOver25: profile.slope.steepRatioOver25Deg,
+    },
+    transit: profile.transitStops.slice(0, 4).map((stop) => ({ name: stop.name, distanceMeters: stop.distanceMeters, walkMinutes: stop.walkMinutesReference })),
+    anchors: profile.anchors.slice(0, 5).map((anchor) => ({ id: anchor.id, name: anchor.name, kind: anchor.kind, coordinates: anchor.coordinates })),
+  };
+}
 
 function isComparison(question: string, mountains: string[]) {
   return mountains.length > 1 || /哪一座|哪个|比较|对比|适合/.test(question);
@@ -187,6 +231,73 @@ export function buildOrchestrationPlan(input: OrchestrationInput): PMPlan {
   };
 }
 
+function sanitizePlan(value: unknown, input: OrchestrationInput, fallback: PMPlan): PMPlan {
+  const candidate = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const rawTasks = Array.isArray(candidate.tasks) ? candidate.tasks : [];
+  const tasks: PMTask[] = [];
+  const acceptedRawTasks: Record<string, unknown>[] = [];
+  for (const raw of rawTasks.slice(0, 5)) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const group = groups.includes(item.group as AgentGroup) ? item.group as AgentGroup : undefined;
+    const role = typeof item.role === "string" ? item.role.trim().slice(0, 100) : "";
+    if (!group || !role) continue;
+    const tools = Array.isArray(item.tools) ? item.tools.filter((tool): tool is ToolId => toolIds.includes(tool as ToolId)).slice(0, 4) : [];
+    if (group === "设计" && !tools.includes("spatial_gis")) tools.push("spatial_gis");
+    if (!tools.length) continue;
+    const searchQueries = Array.isArray(item.searchQueries) ? item.searchQueries.filter((query): query is string => typeof query === "string" && query.trim().length > 0).map(q).slice(0, 6) : [];
+    tasks.push({
+      id: `task-${tasks.length + 1}`,
+      role,
+      group,
+      job: typeof item.job === "string" && item.job.trim() ? item.job.trim().slice(0, 500) : "围绕问题形成可核验的工作稿",
+      output: typeof item.output === "string" && item.output.trim() ? item.output.trim().slice(0, 300) : "可追溯的研究结论与下一步建议",
+      dependsOn: [],
+      tools,
+      searchQueries,
+    });
+    acceptedRawTasks.push(item);
+  }
+  if (tasks.length < 3) throw new Error("动态规划模型返回的岗位少于三类");
+  const ids = new Map(acceptedRawTasks.map((raw, index) => [typeof raw.id === "string" ? raw.id : `task-${index + 1}`, `task-${index + 1}`]));
+  for (let index = 0; index < tasks.length; index++) {
+    const raw = acceptedRawTasks[index];
+    const dependencies = Array.isArray(raw?.dependsOn) ? raw.dependsOn : [];
+    tasks[index].dependsOn = unique(dependencies.flatMap((dependency) => {
+      if (typeof dependency === "number" && dependency >= 0 && dependency < index) return [`task-${dependency + 1}`];
+      if (typeof dependency !== "string") return [];
+      const id = ids.get(dependency) ?? (dependency.match(/^task-\d+$/) ? dependency : undefined);
+      return id && id !== tasks[index].id && Number(id.slice(5)) <= index ? [id] : [];
+    }));
+  }
+  if (!tasks.some((task) => task.group === "研究") || !tasks.some((task) => task.group === "设计") || !tasks.some((task) => task.group === "评估")) throw new Error("动态规划模型没有覆盖研究、设计、评估三类岗位");
+  return {
+    question: q(typeof candidate.question === "string" ? candidate.question : input.question),
+    goal: q(typeof candidate.goal === "string" ? candidate.goal : input.goal || input.question),
+    strategy: typeof candidate.strategy === "string" ? candidate.strategy.slice(0, 1000) : fallback.strategy,
+    methods: Array.isArray(candidate.methods) ? candidate.methods.filter((method): method is string => typeof method === "string" && method.trim().length > 0).map((method) => method.trim().slice(0, 80)).slice(0, 5) : fallback.methods,
+    stopCriteria: Array.isArray(candidate.stopCriteria) ? candidate.stopCriteria.filter((criterion): criterion is string => typeof criterion === "string" && criterion.trim().length > 0).map((criterion) => criterion.trim().slice(0, 300)).slice(0, 5) : fallback.stopCriteria,
+    tasks,
+    modelGenerated: true,
+  };
+}
+
+/** The offline planner remains available for unit tests, while a configured personal model owns real planning. */
+export async function planWithModel(input: OrchestrationInput, profiles?: MountainSpatialProfile[]): Promise<PMPlan> {
+  const fallback = buildOrchestrationPlan(input);
+  if (!input.personal) return fallback;
+  const spatial = (profiles ?? queryMountainSpatialProfile(input.mountains)).map(profileSummary);
+  const system = "你是湘江2035的设计PM。根据问题和空间概况，动态编排3到5个专业岗位。只返回JSON，不要Markdown。岗位必须属于研究、设计、评估之一，任务按数组顺序排列，dependsOn只能引用前面的任务id。每个岗位要给出本题专属的精准searchQueries，不得使用泛化占位词。JSON结构必须是 {question:string,goal:string,strategy:string,methods:string[],stopCriteria:string[],tasks:[{id:string,role:string,group:\"研究\"|\"设计\"|\"评估\",job:string,output:string,dependsOn:string[],tools:(\"team_kb\"|\"classics\"|\"spatial_gis\"|\"web_search\")[],searchQueries:string[]}]}.";
+  const prompt = JSON.stringify({ question: input.question, goal: input.goal || input.question, methods: input.methods || [], mountains: input.mountains, spatial, required: "至少一个研究岗位、一个设计岗位、一个评估岗位。设计岗位必须使用spatial_gis并消费研究岗位输出，评估岗位必须依赖设计岗位。" });
+  try {
+    const result = await complete({ ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(1600, input.personal.options?.maxTokens ?? 2200) } }, system, prompt, input.signal ?? new AbortController().signal);
+    return sanitizePlan(extractJson(result.answer), input, fallback);
+  } catch (error) {
+    // A configured model must never be silently replaced by a local hard-coded plan.
+    throw error;
+  }
+}
+
 function profileIndex(profiles: MountainSpatialProfile[]): ProfileMap {
   return new Map(profiles.map((profile) => [profile.mountain, profile]));
 }
@@ -198,7 +309,9 @@ function tileAt(profile: MountainSpatialProfile, coordinates: [number, number]):
 function evidenceForHub(task: PMTask, result: Awaited<ReturnType<typeof queryKnowledgeHub>>): PMEvidence[] {
   return result.evidence.map((item) => ({ ...item, id: item.id, taskId: task.id, tool: item.source === "web" ? "web_search" : item.source === "spatial" ? "spatial_gis" : item.source === "classics" ? "classics" : "team_kb" }));
 }
-function layoutFor(task: PMTask, profiles: MountainSpatialProfile[], anchors: AnchorPoint[]): SpatialLayout[] {
+type DesignNodeChoice = { anchorId: string; name: string; program: string; basis: string };
+
+function layoutFor(task: PMTask, profiles: MountainSpatialProfile[], anchors: AnchorPoint[], choices: DesignNodeChoice[] = []): SpatialLayout[] {
   if (task.group !== "设计") return [];
   const byMountain = profileIndex(profiles);
   const grouped = new Map<string, AnchorPoint[]>();
@@ -212,14 +325,17 @@ function layoutFor(task: PMTask, profiles: MountainSpatialProfile[], anchors: An
   return [...grouped.entries()].flatMap(([mountain, points]) => {
     const profile = byMountain.get(mountain);
     if (!profile) return [];
-    const nodes = points.slice(0, 5).map((point, index) => ({
+    const selected = choices.length
+      ? choices.map((choice) => ({ point: points.find((point) => point.id === choice.anchorId), choice })).filter((item): item is { point: AnchorPoint; choice: DesignNodeChoice } => Boolean(item.point)).slice(0, 5)
+      : points.slice(0, 5).map((point) => ({ point, choice: undefined }));
+    const nodes = selected.map(({ point, choice }, index) => ({
       code: String(index + 1).padStart(2, "0"),
-      name: point.name,
+      name: choice?.name || point.name,
       kind: point.kind,
       coordinates: point.coordinates,
       tileAt: tileAt(profile, point.coordinates),
-      program: index === 0 ? "入口信息与公共导览" : index === 1 ? "文脉/生态体验节点" : "社区共用活动节点",
-      basis: `${point.source} · ${point.precision}`,
+      program: choice?.program || (index === 0 ? "入口信息与公共导览" : index === 1 ? "文脉/生态体验节点" : "社区共用活动节点"),
+      basis: choice?.basis || `${point.source} · ${point.precision}`,
     }));
     return nodes.length >= 2 ? [{ mountain, nodes, path: nodes.map((_, index) => index) }] : [];
   });
@@ -269,8 +385,8 @@ function localDraft(task: PMTask, evidence: PMEvidence[], layouts: SpatialLayout
   return `${task.job}。已汇总可核验资料与空间指标${cites}，并保留待补证据。`;
 }
 
-async function runTask(task: PMTask, input: OrchestrationInput, profiles: MountainSpatialProfile[], signal: AbortSignal, emit: (event: PMEvent) => void, evidencePool: PMEvidence[]) {
-  emit({ type: "task_start", task, round: 1 });
+async function runTask(task: PMTask, input: OrchestrationInput, profiles: MountainSpatialProfile[], signal: AbortSignal, emit: (event: PMEvent) => void, evidencePool: PMEvidence[], priorResults: PMTaskResult[] = [], round = 1) {
+  emit({ type: "task_start", task, round });
   let currentProfiles = profiles;
   const taskEvidence: PMEvidence[] = [];
   let evidenceOffset = evidencePool.length;
@@ -281,32 +397,72 @@ async function runTask(task: PMTask, input: OrchestrationInput, profiles: Mounta
     currentProfiles = result.profiles;
   }
   const deduped = [...new Map(taskEvidence.map((item) => [`${item.title}|${item.url}|${item.excerpt.slice(0, 80)}`, item])).values()];
-  const layouts = layoutFor(task, currentProfiles, currentProfiles.flatMap((profile) => profile.anchors));
+  const candidateAnchors = currentProfiles.flatMap((profile) => profile.anchors);
+  const upstream = task.dependsOn.flatMap((dependency) => priorResults.filter((result) => result.task.id === dependency).map((result) => ({ role: result.task.role, output: result.task.output, draft: result.draft })));
   const risks = task.group === "评估" ? ["核心保护边界与建设控制地带需逐条核验", "大型活动需补充防洪、交通和噪声数据"] : [];
-  let draft = localDraft(task, deduped, layouts, risks);
-  if (input.personal && deduped.length) {
+  let draft = localDraft(task, deduped, [], risks);
+  let choices: DesignNodeChoice[] = [];
+  if (input.personal && (deduped.length || upstream.length || task.group === "设计")) {
     try {
+      const system = task.group === "设计"
+        ? "你是设计岗位负责人。必须基于上游岗位稿件、证据和真实候选锚点推进方案，严禁另造坐标或地点。只返回一个合法JSON，结构为 {draft:string, selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}。selectedAnchors必须从候选锚点中选择2到5个，name、program、basis必须针对当前问题写出专属内容，不能使用模板套话。draft限900个中文字符，写成紧凑自然段，不要Markdown标题、表格或免责声明，引用使用[E编号]。整个JSON控制在1800 token内。"
+        : "你是设计 PM 专业岗位。必须基于上游岗位的完整稿件继续分析，不得各写各的。只依据给定证据写可执行中文工作稿，引用使用[E编号]。不得编造坐标、法规、容量、山体名称或事实。未核实内容标注‘待核’。";
       const result = await complete(
-        input.personal,
-        "你是设计 PM 专业岗位。只依据给定证据写简洁、正面的中文工作稿，引用使用 [E编号]。不得编造坐标、法规、容量、山体名称或事实。研究范围只包含 mountains 列出的山体，不能把兼容线索或其他地点算进正式数量。未核实内容只标注‘待核’，不要反复写模板化免责声明。",
+        { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(3000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } },
+        system,
         JSON.stringify({
           task,
           mountains: input.mountains,
+          upstream,
           evidence: deduped.map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt })),
+          candidateAnchors: candidateAnchors.map((anchor) => ({ id: anchor.id, name: anchor.name, kind: anchor.kind, coordinates: anchor.coordinates })),
         }),
         signal,
       );
-      draft = result.answer.slice(0, 5000);
-    } catch {
-      // A local evidence-backed draft remains usable when a model call fails.
+      if (task.group === "设计") {
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = extractJson(result.answer) as Record<string, unknown>;
+        } catch {
+          // DeepSeek occasionally follows the design instructions with a prose
+          // draft on the first pass. Give it one small repair pass before
+          // accepting the task result. The repair receives the same real
+          // anchors and evidence, so it cannot invent coordinates as a shortcut.
+          const repaired = await complete(
+            { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(1800, input.personal.options?.maxTokens ?? 2200), temperature: 0 } },
+            "你上一条输出不是 JSON。现在只输出一个合法 JSON 对象，首字符必须是 {，末字符必须是 }。不要 Markdown、标题、表格或解释。结构严格为 {draft:string,selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}，selectedAnchors 从候选列表选择 2 到 5 个，program 和 basis 必须针对本题写具体内容。",
+            JSON.stringify({ task, upstream, evidence: deduped.map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt })), candidateAnchors: candidateAnchors.map((anchor) => ({ id: anchor.id, name: anchor.name, kind: anchor.kind, coordinates: anchor.coordinates })) }),
+            signal,
+          );
+          parsed = extractJson(repaired.answer) as Record<string, unknown>;
+        }
+        draft = typeof parsed.draft === "string" ? parsed.draft.slice(0, 5000) : result.answer.slice(0, 5000);
+        if (Array.isArray(parsed.selectedAnchors)) {
+          choices = parsed.selectedAnchors.flatMap((value) => {
+            if (!value || typeof value !== "object") return [];
+            const item = value as Record<string, unknown>;
+            if (!["anchorId", "name", "program", "basis"].every((key) => typeof item[key] === "string" && String(item[key]).trim())) return [];
+            const anchorId = String(item.anchorId);
+            if (!candidateAnchors.some((anchor) => anchor.id === anchorId)) return [];
+            return [{ anchorId, name: String(item.name).slice(0, 160), program: String(item.program).slice(0, 500), basis: String(item.basis).slice(0, 500) }];
+          }).slice(0, 5);
+        }
+        if (choices.length < 2) throw new Error(`设计岗位模型未从真实锚点选择至少两个节点（候选${candidateAnchors.length}，模型选择${choices.length}）`);
+      } else draft = result.answer.slice(0, 5000);
+    } catch (error) {
+      // A configured model must produce the岗位稿. Silent local substitution would make
+      // a supposedly model-driven run impossible to audit.
+      if (input.personal) throw error;
     }
   }
+  const layouts = layoutFor(task, currentProfiles, candidateAnchors, choices);
   evidencePool.push(...deduped);
   const result: PMTaskResult = {
     task,
     draft,
     evidence: deduped,
     ...(layouts.length ? { spatialLayout: layouts[0], spatialLayouts: layouts } : {}),
+    ...(choices.length ? { selectedAnchorIds: choices.map((choice) => choice.anchorId) } : {}),
     ...(risks.length ? { risks } : {}),
   };
   emit({ type: "task_done", taskId: task.id, result });
@@ -326,6 +482,31 @@ export function reflectAndReview(results: PMTaskResult[], input: Pick<Orchestrat
   if (!hasDesign && hasReview) return { decision: "reframe_problem", reason: "现有证据未形成可落地空间方案，需要重构目标。", missingEvidence: ["真实节点与服务机制"], followUpQueries: [input.question + " 节点 路径 服务"], reframe: `${input.question} 如何在真实节点上形成可验证的公共机制？` };
   if (!hasReview) return { decision: "continue_research", reason: "尚未完成风险与反例审查。", missingEvidence: ["保护边界、生态和运营反例"], followUpQueries: [input.question + " 保护条例 反例"] };
   return { decision: "complete_task", reason: "证据链、空间锚点与评估审查已形成闭环。", missingEvidence: [], followUpQueries: [] };
+}
+
+export async function reflectWithModel(results: PMTaskResult[], input: OrchestrationInput, signal: AbortSignal): Promise<Reflection> {
+  const local = reflectAndReview(results, { question: input.question, forceReflection: input.forceReflection });
+  if (!input.personal) return local;
+  const summaries = results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 3500), risks: result.risks ?? [], evidence: result.evidence.slice(0, 12).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt })) }));
+  const system = "你是设计PM终审者。审查所有岗位稿件，检查关键假设冲突、外部动态缺口、法规/交通/生态矛盾和真实空间选点。只返回JSON，结构为 {decision:\"continue_research\"|\"reframe_problem\"|\"complete_task\",reason:string,missingEvidence:string[],followUpQueries:string[],reframe?:string}。只有证据闭环且没有重大冲突时才能complete_task。若需要补证，followUpQueries必须是针对本题的精准搜索词。";
+  try {
+    const result = await complete(input.personal, system, JSON.stringify({ question: input.question, goal: input.goal, results: summaries }), signal);
+    const parsed = extractJson(result.answer) as Record<string, unknown>;
+    if (parsed.decision !== "continue_research" && parsed.decision !== "reframe_problem" && parsed.decision !== "complete_task") throw new Error("PM反思模型未返回有效决策");
+    if (!Array.isArray(parsed.missingEvidence) || !Array.isArray(parsed.followUpQueries) || typeof parsed.reason !== "string") throw new Error("PM反思模型返回字段不完整");
+    const decision = parsed.decision;
+    return {
+      decision,
+      reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.slice(0, 1200) : local.reason,
+      missingEvidence: Array.isArray(parsed.missingEvidence) ? parsed.missingEvidence.filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 200)).slice(0, 8) : local.missingEvidence,
+      followUpQueries: Array.isArray(parsed.followUpQueries) ? parsed.followUpQueries.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.slice(0, 240)).slice(0, 8) : local.followUpQueries,
+      reframe: typeof parsed.reframe === "string" && parsed.reframe.trim() ? parsed.reframe.slice(0, 600) : undefined,
+      modelGenerated: true,
+    };
+  } catch (error) {
+    if (input.personal) throw error;
+    return local;
+  }
 }
 
 function reportFrom(plan: PMPlan, results: PMTaskResult[], reflection: Reflection, evidence: PMEvidence[]): PMFinalReport {
@@ -367,13 +548,79 @@ function reportFrom(plan: PMPlan, results: PMTaskResult[], reflection: Reflectio
   };
 }
 
+export async function synthesizeReportWithModel(plan: PMPlan, results: PMTaskResult[], reflection: Reflection, evidence: PMEvidence[], input: OrchestrationInput, signal: AbortSignal): Promise<PMFinalReport> {
+  const fallback = reportFrom(plan, results, reflection, evidence);
+  if (!input.personal) return fallback;
+  const validIds = new Set(evidence.map((item) => item.id));
+  const payload = {
+    question: plan.question,
+    goal: plan.goal,
+    reflection,
+    tasks: results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 2600), risks: result.risks ?? [], selectedAnchorIds: result.selectedAnchorIds ?? [], evidenceIds: result.evidence.map((item) => item.id) })),
+    evidence: evidence.slice(0, 80).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt.slice(0, 600), hill: item.hill, sourceType: item.sourceType })),
+    spatialLayouts: fallback.spatialLayout,
+  };
+  const system = "你是湘江2035项目的设计PM总编。把岗位成果、史料、联网报道和GIS证据统稿成专业研报。只返回一个合法JSON，不要Markdown、标题符号、表格或解释。结构必须是 {title:string,executiveSummary:string,sections:[{title:string,text:string,evidenceIds:string[]}],pmReflectionSummary:string,fieldChecks:string[]}。sections必须恰好3到5个主题鲜明的部分，fieldChecks必须有3到4条。executiveSummary不超过700个中文字符，每个section正文不超过900个中文字符。正文要自然分段和分点，句末用真实[E编号]引用，不能直接拼接岗位原始标题或宽表格。选址题必须综合平缓地形、轨道/道路疏散、保护红线、生态声学和既有文旅设施，不得只比较坡度。任何未核实内容标注待核。整个JSON控制在5000 token内。";
+  try {
+    const modelPersonal = { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(6000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } };
+    const result = await complete(modelPersonal, system, JSON.stringify(payload), signal);
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = extractJson(result.answer) as Record<string, unknown>;
+    } catch {
+      const repaired = await complete(
+        modelPersonal,
+        "上一条统稿不是合法 JSON。请重新输出一个完整、简洁、可解析的 JSON，首字符为 {，末字符为 }，只含 title、executiveSummary、sections、pmReflectionSummary、fieldChecks 五个字段。sections 3 到 5 项，每项正文不超过900字，fieldChecks 3 到4项，不要Markdown或解释。引用只能使用输入中的[E编号]。",
+        JSON.stringify(payload),
+        signal,
+      );
+      parsed = extractJson(repaired.answer) as Record<string, unknown>;
+    }
+    const sections = Array.isArray(parsed.sections) ? parsed.sections.flatMap((value) => {
+      if (!value || typeof value !== "object") return [];
+      const item = value as Record<string, unknown>;
+      if (typeof item.title !== "string" || typeof item.text !== "string") return [];
+      const evidenceIds = Array.isArray(item.evidenceIds) ? item.evidenceIds.filter((id): id is string => typeof id === "string" && validIds.has(id)).slice(0, 20) : [];
+      return [{ title: item.title.replace(/^#+\s*/, "").slice(0, 160), text: item.text.replace(/^#+\s*/gm, "").slice(0, 5000), evidenceIds }];
+    }).slice(0, 5) : [];
+    if (sections.length < 3 || typeof parsed.title !== "string" || typeof parsed.executiveSummary !== "string") throw new Error("统稿模型没有返回完整研报结构");
+    const fieldChecks = Array.isArray(parsed.fieldChecks) ? parsed.fieldChecks.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.replace(/^[-*]\s*/, "").slice(0, 300)).slice(0, 4) : [];
+    if (fieldChecks.length < 3) throw new Error("统稿模型缺少现场核查清单");
+    return {
+      ...fallback,
+      modelGenerated: true,
+      title: parsed.title.slice(0, 180),
+      executiveSummary: parsed.executiveSummary.slice(0, 7000),
+      sections,
+      pmReflectionSummary: typeof parsed.pmReflectionSummary === "string" ? parsed.pmReflectionSummary.slice(0, 1600) : fallback.pmReflectionSummary,
+      fieldChecks,
+    };
+  } catch (error) {
+    if (input.personal) throw error;
+    return fallback;
+  }
+}
+
+function refinementPlan(input: OrchestrationInput, reflection: Reflection): PMPlan {
+  const question = q(reflection.reframe || input.question);
+  const queries = unique((reflection.followUpQueries.length ? reflection.followUpQueries : [question + " 保护边界 交通 运营"]).map(q)).slice(0, 6);
+  return {
+    question,
+    goal: q(input.goal || question),
+    strategy: "根据PM反思只补跑缺失证据，并用一个深化修正岗位修订原结论",
+    methods: unique([...(input.methods || []), "反例检验"]).slice(0, 5),
+    stopCriteria: ["补齐PM指出的关键证据缺口", "明确修正是否改变原结论"],
+    tasks: [{ id: "task-1", role: "PM深化修正研究员", group: "研究", job: "针对PM反思的缺口检索并修正上一轮结论，必须引用上游稿件和新证据", output: "缺口证据与结论修订", dependsOn: [], tools: ["web_search", "team_kb", "classics"], searchQueries: queries }],
+  };
+}
+
 export async function runOrchestration(input: OrchestrationInput, onEvent: (event: PMEvent) => void = () => {}): Promise<OrchestrationRun> {
   const signal = input.signal ?? AbortSignal.timeout(180000);
   const events: PMEvent[] = [];
   const emit = (event: PMEvent) => { events.push(event); onEvent(event); };
   const maxRounds = Math.max(1, Math.min(input.maxRounds ?? 2, 3));
   let round = 0;
-  let plan = buildOrchestrationPlan(input);
+  let plan = await planWithModel(input);
   const allResults: PMTaskResult[] = [];
   const evidencePool: PMEvidence[] = [];
   let reflection: Reflection = { decision: "continue_research", reason: "尚未开始", missingEvidence: [], followUpQueries: [] };
@@ -381,27 +628,32 @@ export async function runOrchestration(input: OrchestrationInput, onEvent: (even
     round++;
     emit({ type: "plan", plan, round });
     const completed = new Set<string>();
-    const profiles: MountainSpatialProfile[] = [];
+    let profiles: MountainSpatialProfile[] = [];
     let progress = true;
     while (progress) {
       progress = false;
       for (const task of plan.tasks) {
         if (completed.has(task.id) || task.dependsOn.some((dependency) => !completed.has(dependency))) continue;
-        const result = await runTask(task, input, profiles, signal, emit, evidencePool);
+        const result = await runTask(task, input, profiles, signal, emit, evidencePool, allResults, round);
         allResults.push(result.result);
+        profiles = result.profiles;
         completed.add(task.id);
         progress = true;
       }
     }
-    reflection = reflectAndReview(allResults, { question: input.question, forceReflection: round === 1 ? input.forceReflection : undefined });
+    reflection = input.personal
+      ? await reflectWithModel(allResults, { ...input, question: plan.question }, signal)
+      : reflectAndReview(allResults, { question: input.question, forceReflection: round === 1 ? input.forceReflection : undefined });
     emit({ type: "pm_reflect", reflection, round });
     if (reflection.decision === "complete_task" || round >= maxRounds) break;
     emit({ type: "return_dispatch", reflection, round });
     const nextInput = { ...input, question: reflection.reframe || input.question, goal: reflection.reframe || input.goal, methods: [...(input.methods || []), "反例检验"] };
-    plan = buildOrchestrationPlan(nextInput);
+    plan = refinementPlan(nextInput, reflection);
   }
   const deduped = [...new Map(evidencePool.map((item) => [`${item.title}|${item.url}|${item.excerpt.slice(0, 80)}`, item])).values()];
-  const report = reportFrom(plan, allResults, reflection, deduped);
+  const report = input.personal
+    ? await synthesizeReportWithModel(plan, allResults, reflection, deduped, input, signal)
+    : reportFrom(plan, allResults, reflection, deduped);
   emit({ type: "complete", report });
   return { report, events, rounds: round };
 }

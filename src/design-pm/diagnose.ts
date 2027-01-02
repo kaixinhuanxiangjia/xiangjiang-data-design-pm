@@ -40,6 +40,7 @@ export const pmDiagnosisSchema = z.object({
     })),
   }),
   modelUsed: z.string().min(1),
+  fallbackUsed: z.boolean(),
 });
 
 export type PMDiagnosis = z.infer<typeof pmDiagnosisSchema>;
@@ -78,7 +79,14 @@ function selectMethods(question: string): string[] {
 }
 
 function contextFor(places: string[]) {
-  const spatial = places.length ? queryMountainSpatialProfile(places) : [];
+  const spatial = places.length ? queryMountainSpatialProfile(places).map((profile) => ({
+    mountain: profile.mountain,
+    elevation: [profile.terrain.elevationMinMeters, profile.terrain.elevationMaxMeters],
+    flatRatioUnder8Deg: profile.terrain.flatRatioUnder8Deg,
+    steepRatioOver25Deg: profile.terrain.steepRatioOver25Deg,
+    transitStops: profile.transitStops.slice(0, 3).map((stop) => stop.name),
+    anchors: profile.anchors.slice(0, 4).map((anchor) => anchor.name),
+  })) : [];
   const records = searchClassics("历史 文脉 空间", places, 12).map((item) => ({
     title: item.title,
     keywords: item.keywords,
@@ -131,6 +139,7 @@ function fallbackDiagnosis(question: string, places: string[], role: string, con
     },
     context: { spatial: context.spatial, classics: context.classics },
     modelUsed: "fallback-local-diagnosis",
+    fallbackUsed: true,
   });
 }
 
@@ -145,6 +154,10 @@ function extractJson(text: string): unknown {
 
 function normalizeModelDiagnosis(value: unknown, input: DiagnosisInput, context: ReturnType<typeof contextFor>): PMDiagnosis {
   const candidate = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const rawDirections = Array.isArray(candidate.directions) ? candidate.directions : [];
+  if (rawDirections.length < 3 || !candidate.methodDecision || typeof candidate.methodDecision !== "object") {
+    return fallbackDiagnosis(input.question, input.places ?? [], input.role ?? "设计研究", context);
+  }
   const parsed = pmDiagnosisSchema.safeParse({
     ...candidate,
     question: input.question,
@@ -153,10 +166,10 @@ function normalizeModelDiagnosis(value: unknown, input: DiagnosisInput, context:
     fastFactOnly: false,
     context,
     modelUsed: input.personal?.model ?? "design-pm-model",
+    fallbackUsed: false,
   });
   if (parsed.success) return parsed.data;
-  const fallback = fallbackDiagnosis(input.question, input.places ?? [], input.role ?? "设计研究", context);
-  return { ...fallback, modelUsed: input.personal?.model ?? fallback.modelUsed };
+  return fallbackDiagnosis(input.question, input.places ?? [], input.role ?? "设计研究", context);
 }
 
 export function diagnosePM(input: DiagnosisInput): Promise<PMDiagnosis>;
@@ -199,16 +212,38 @@ export async function diagnosePM(
       },
       context,
       modelUsed: "fast-fact-gate",
+      fallbackUsed: true,
     });
   }
   if (!personal) return fallbackDiagnosis(normalizedQuestion, normalizedPlaces, role, context);
   try {
-    const system = "你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。必须返回一个JSON对象，不要Markdown。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择2到3个ID。";
+    const system = `你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。只返回一个合法 JSON 对象，不要 Markdown、注释或额外文字。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择 2 到 3 个 ID。
+
+JSON 必须严格符合以下结构和类型约束：
+{
+  "userIntent": "string",
+  "coreTensionAndAssumptions": "string",
+  "needsClarification": true,
+  "clarifyQuestion": "string",
+  "directions": [
+    { "id": "string", "label": "string", "rationale": "string", "reframedGoal": "string" },
+    { "id": "string", "label": "string", "rationale": "string", "reframedGoal": "string" },
+    { "id": "string", "label": "string", "rationale": "string", "reframedGoal": "string" }
+  ],
+  "methodDecision": {
+    "methods": ["method-id", "method-id"],
+    "whySelected": "string",
+    "researchPath": "string",
+    "depth": "事实核验" | "深度研究与比较" | "空间与服务系统设计",
+    "stopCriteria": "string"
+  }
+}
+其中 directions 必须恰好 3 项，methodDecision.methods 必须是给定方法库中的 2–3 个 ID。`;
     const prompt = JSON.stringify({
       question: normalizedQuestion,
       role,
       mountains: normalizedPlaces,
-      spatialProfiles: context.spatial,
+      spatialSummaries: context.spatial,
       historicalKeywords: context.classics,
       methodCatalog: Object.entries(library).map(([id, method]) => ({ id, name: method.name, group: method.group, why: method.why })),
       required: ["userIntent", "coreTensionAndAssumptions", "needsClarification", "clarifyQuestion", "directions", "methodDecision"],

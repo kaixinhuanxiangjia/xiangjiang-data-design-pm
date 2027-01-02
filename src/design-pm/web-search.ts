@@ -181,17 +181,39 @@ async function googleNewsRss(query: string, signal: AbortSignal): Promise<WebHit
 }
 
 const stopTerms = new Set(["的", "与", "和", "及", "如何", "哪些", "哪个", "哪一座", "国内外", "近期", "研究", "案例", "相关", "一个"]);
-function coreTerms(queries: string[]) {
+/**
+ * Entities that anchor a result to this project. Generic search engines often
+ * return a similarly named forum or product page for a query such as
+ * "音乐节 交通". Requiring one of these local entities prevents that noise
+ * from entering the evidence pool.
+ */
+const LOCAL_ENTITY_TERMS = [
+  "长沙", "湘江", "岳麓", "岳麓山", "湖大", "湖南大学", "大王山", "湘江欢乐城", "欢乐城", "巴溪洲", "铜官窑",
+  "书堂山", "麻潭山", "鹅羊山", "秀峰山", "谷山", "凤凰山", "天马山", "狮峰山", "昭山", "黑麋峰",
+  "爱晚亭", "岳麓书院", "朱张渡", "水陆洲", "潇湘",
+] as const;
+
+function queryChunks(queries: string[]) {
   const terms = new Set<string>();
   for (const query of queries) {
-    for (const chunk of query.normalize("NFKC").toLowerCase().split(/[\s,，、。；;:：/]+/)) {
+    for (const chunk of query.normalize("NFKC").toLowerCase().split(/[\s,，、。；;:：/\\|+&?？!！\-—_()（）【】\[\]]+/)) {
       if (chunk.length < 2 || stopTerms.has(chunk)) continue;
       terms.add(chunk);
-      if (/^[\u4e00-\u9fff]+$/.test(chunk)) {
-        for (let index = 0; index < chunk.length - 1; index++) {
-          const pair = chunk.slice(index, index + 2);
-          if (!stopTerms.has(pair)) terms.add(pair);
-        }
+    }
+  }
+  return [...terms];
+}
+
+function coreTerms(queries: string[]) {
+  const terms = new Set(queryChunks(queries));
+  // Keep overlapping Chinese pairs for the ranking score. The acceptance
+  // gate below uses queryChunks instead, so one long Chinese word cannot
+  // satisfy the "two themes" requirement by itself.
+  for (const chunk of queryChunks(queries)) {
+    if (/^[\u4e00-\u9fff]+$/.test(chunk)) {
+      for (let index = 0; index < chunk.length - 1; index++) {
+        const pair = chunk.slice(index, index + 2);
+        if (!stopTerms.has(pair)) terms.add(pair);
       }
     }
   }
@@ -199,10 +221,14 @@ function coreTerms(queries: string[]) {
 }
 
 export function relevanceScore(hit: Pick<WebHit, "title" | "excerpt">, queries: string[]) {
-  const terms = coreTerms(queries);
-  if (!terms.length) return 1;
   const text = `${hit.title} ${hit.excerpt}`.normalize("NFKC").toLowerCase();
-  return terms.reduce((score, term) => score + (text.includes(term) ? (term.length >= 3 ? 2 : 1) : 0), 0);
+  const entityMatches = LOCAL_ENTITY_TERMS.filter((term) => text.includes(term)).length;
+  const themeMatches = queryChunks(queries).filter((term) => text.includes(term)).length;
+  // A local entity is a sufficient anchor. Generic queries need two distinct
+  // topic chunks, which removes unrelated forum homepages and product pages.
+  if (entityMatches === 0 && themeMatches < 2) return 0;
+  const score = coreTerms(queries).reduce((total, term) => total + (text.includes(term) ? (term.length >= 3 ? 2 : 1) : 0), 0);
+  return score + entityMatches * 4 + themeMatches;
 }
 
 function normaliseQueries(query: string | string[], options: WebSearchOptions): string[] {

@@ -31,6 +31,8 @@ describe("设计 PM 诊断器", () => {
     expect(new Set(result.directions.map((item) => item.id)).size).toBe(3);
     expect(result.methodDecision.methods.length).toBeGreaterThanOrEqual(2);
     expect(result.context.spatial).toHaveLength(1);
+    expect(result.fallbackUsed).toBe(true);
+    expect(JSON.stringify(result.context.spatial)).not.toContain("walkMinutesReference");
   });
 
   it("研究问题会调用一次诊断模型并校验结构化输出", async () => {
@@ -58,6 +60,20 @@ describe("设计 PM 诊断器", () => {
     const result = await diagnosePM({ question: "岳麓山如何和湖南大学更深的融合？", places: ["岳麓山"], personal: model });
     expect(complete).toHaveBeenCalledTimes(1);
     expect(result.modelUsed).toBe("deepseek-chat");
+    expect(result.fallbackUsed).toBe(false);
     expect(result.methodDecision.methods).toEqual(["discover", "service", "prototype"]);
+    const systemPrompt = vi.mocked(complete).mock.calls[0]?.[1] ?? "";
+    const userPrompt = vi.mocked(complete).mock.calls[0]?.[2] ?? "";
+    expect(systemPrompt).toContain("coreTensionAndAssumptions");
+    expect(systemPrompt).toContain("reframedGoal");
+    expect(userPrompt).toContain("spatialSummaries");
+    expect(userPrompt).not.toContain("elevationMeanMeters");
+  });
+
+  it("模型返回不合规 JSON 时明确标记本地回退", async () => {
+    vi.mocked(complete).mockResolvedValue({ answer: "{\"directions\": []}", tokens: undefined });
+    const result = await diagnosePM({ question: "岳麓山如何和湖南大学更深的融合？", places: ["岳麓山"], personal: model });
+    expect(result.fallbackUsed).toBe(true);
+    expect(result.modelUsed).toBe("fallback-local-diagnosis");
   });
 });
