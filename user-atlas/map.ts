@@ -1,6 +1,6 @@
 import { researchLayer } from "./research-layer";
 import { analysisLayer } from "./analysis-layer";
-import { designLayer } from "./design-layer";
+import { designLayer, normalizeSpatialLayout, type SpatialDesignLayout } from "./design-layer";
 export type Viewpoint = { position: number[]; target: number[]; zoom: number };
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -15,6 +15,15 @@ type Hill = Tile & Pick<typeof data.eyang, "point" | "brief" | "kind" | "study" 
 const { all: overview, ...hills } = data;
 export const tiles: Record<string, Hill> = hills;
 const areas: Record<string, Tile> = { all: overview, ...tiles };
+/** Resolve the human-readable mountain name used by PM reports to an atlas tile key. */
+export function resolveAtlasMountainKey(name: string, catalog: Record<string, { name?: string }> = tiles) {
+  const value = String(name || "").trim();
+  if (catalog[value]) return value;
+  const entry = Object.entries(catalog).find(
+    ([, tile]) => tile.name === value || (!!tile.name && (value.includes(tile.name) || tile.name.includes(value))),
+  );
+  return entry?.[0] || value;
+}
 type Options = {
   count?: number;
   area?: number;
@@ -716,6 +725,23 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
       camera.lookAt(ctrl.target);
       ctrl.update();
       draw();
+    },
+    /** Focus a PM-produced 01/02/03 node while preserving the native camera flight. */
+    focusDesign: (index: number) => {
+      if (!design.isActive()) return;
+      design.selectSpatial(index);
+      research.fit(design.points(index), true);
+    },
+    /** Switch to the PM-selected mountain and render its real 01/02/03 anchors. */
+    showSpatial: (layout: SpatialDesignLayout, selected = 0) => {
+      const normalized = normalizeSpatialLayout(layout);
+      const key = resolveAtlasMountainKey(normalized.mountain);
+      if (!areas[key] || !normalized.nodes.length) return false;
+      if (current !== key) create(key);
+      else reset();
+      design.showSpatial(normalized, selected);
+      research.fit(design.points(), false);
+      return true;
     },
     theme: (v: boolean) => {
       light = +v;

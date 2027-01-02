@@ -405,8 +405,8 @@ async function runTask(task: PMTask, input: OrchestrationInput, profiles: Mounta
   if (input.personal && (deduped.length || upstream.length || task.group === "设计")) {
     try {
       const system = task.group === "设计"
-        ? "你是设计岗位负责人。必须基于上游岗位稿件、证据和真实候选锚点推进方案，严禁另造坐标或地点。只返回一个合法JSON，结构为 {draft:string, selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}。selectedAnchors必须从候选锚点中选择2到5个，name、program、basis必须针对当前问题写出专属内容，不能使用模板套话。draft限900个中文字符，写成紧凑自然段，不要Markdown标题、表格或免责声明，引用使用[E编号]。整个JSON控制在1800 token内。"
-        : "你是设计 PM 专业岗位。必须基于上游岗位的完整稿件继续分析，不得各写各的。只依据给定证据写可执行中文工作稿，引用使用[E编号]。不得编造坐标、法规、容量、山体名称或事实。未核实内容标注‘待核’。";
+        ? "你是设计岗位负责人。必须基于上游岗位稿件、证据和真实候选锚点推进方案，严禁另造坐标或地点。只返回一个合法JSON，结构为 {draft:string, selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}。selectedAnchors必须从候选锚点中选择2到5个，name、program、basis必须针对当前问题写出专属内容，不能使用模板套话。draft限900个中文字符，写成紧凑自然段，不要Markdown标题、表格或免责声明，引用使用[E编号]。证据分级叙事要求是：官方/法规/实测可直接陈述，历史方志/文献需明确史料来源，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。整个JSON控制在1800 token内。"
+        : "你是设计 PM 专业岗位。必须基于上游岗位的完整稿件继续分析，不得各写各的。只依据给定证据写可执行中文工作稿，引用使用[E编号]。不得编造坐标、法规、容量、山体名称或事实。未核实内容标注‘待核’。官方/法规/实测可直接陈述，非官方/公众号与民间分享需使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’。";
       const result = await complete(
         { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(3000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } },
         system,
@@ -414,7 +414,7 @@ async function runTask(task: PMTask, input: OrchestrationInput, profiles: Mounta
           task,
           mountains: input.mountains,
           upstream,
-          evidence: deduped.map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt })),
+          evidence: deduped.map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt, credibility: item.credibility })),
           candidateAnchors: candidateAnchors.map((anchor) => ({ id: anchor.id, name: anchor.name, kind: anchor.kind, coordinates: anchor.coordinates })),
         }),
         signal,
@@ -487,8 +487,8 @@ export function reflectAndReview(results: PMTaskResult[], input: Pick<Orchestrat
 export async function reflectWithModel(results: PMTaskResult[], input: OrchestrationInput, signal: AbortSignal): Promise<Reflection> {
   const local = reflectAndReview(results, { question: input.question, forceReflection: input.forceReflection });
   if (!input.personal) return local;
-  const summaries = results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 3500), risks: result.risks ?? [], evidence: result.evidence.slice(0, 12).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt })) }));
-  const system = "你是设计PM终审者。审查所有岗位稿件，检查关键假设冲突、外部动态缺口、法规/交通/生态矛盾和真实空间选点。只返回JSON，结构为 {decision:\"continue_research\"|\"reframe_problem\"|\"complete_task\",reason:string,missingEvidence:string[],followUpQueries:string[],reframe?:string}。只有证据闭环且没有重大冲突时才能complete_task。若需要补证，followUpQueries必须是针对本题的精准搜索词。";
+  const summaries = results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 3500), risks: result.risks ?? [], evidence: result.evidence.slice(0, 12).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt, credibility: item.credibility })) }));
+  const system = "你是设计PM终审者。审查所有岗位稿件，检查关键假设冲突、外部动态缺口、法规/交通/生态矛盾和真实空间选点。只返回JSON，结构为 {decision:\"continue_research\"|\"reframe_problem\"|\"complete_task\",reason:string,missingEvidence:string[],followUpQueries:string[],reframe?:string}。只有证据闭环且没有重大冲突时才能complete_task。若需要补证，followUpQueries必须是针对本题的精准搜索词。审查时区分证据等级，非官方/公众号与民间分享只能作为体验线索，地方传说只能作为文化背景。";
   try {
     const result = await complete(input.personal, system, JSON.stringify({ question: input.question, goal: input.goal, results: summaries }), signal);
     const parsed = extractJson(result.answer) as Record<string, unknown>;
@@ -557,10 +557,10 @@ export async function synthesizeReportWithModel(plan: PMPlan, results: PMTaskRes
     goal: plan.goal,
     reflection,
     tasks: results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 2600), risks: result.risks ?? [], selectedAnchorIds: result.selectedAnchorIds ?? [], evidenceIds: result.evidence.map((item) => item.id) })),
-    evidence: evidence.slice(0, 80).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt.slice(0, 600), hill: item.hill, sourceType: item.sourceType })),
+    evidence: evidence.slice(0, 80).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt.slice(0, 600), hill: item.hill, sourceType: item.sourceType, credibility: item.credibility })),
     spatialLayouts: fallback.spatialLayout,
   };
-  const system = "你是湘江2035项目的设计PM总编。把岗位成果、史料、联网报道和GIS证据统稿成专业研报。只返回一个合法JSON，不要Markdown、标题符号、表格或解释。结构必须是 {title:string,executiveSummary:string,sections:[{title:string,text:string,evidenceIds:string[]}],pmReflectionSummary:string,fieldChecks:string[]}。sections必须恰好3到5个主题鲜明的部分，fieldChecks必须有3到4条。executiveSummary不超过700个中文字符，每个section正文不超过900个中文字符。正文要自然分段和分点，句末用真实[E编号]引用，不能直接拼接岗位原始标题或宽表格。选址题必须综合平缓地形、轨道/道路疏散、保护红线、生态声学和既有文旅设施，不得只比较坡度。任何未核实内容标注待核。整个JSON控制在5000 token内。";
+  const system = "你是湘江2035项目的设计PM总编。把岗位成果、史料、联网报道和GIS证据统稿成专业研报。只返回一个合法JSON，不要Markdown、标题符号、表格或解释。结构必须是 {title:string,executiveSummary:string,sections:[{title:string,text:string,evidenceIds:string[]}],pmReflectionSummary:string,fieldChecks:string[]}。sections必须恰好3到5个主题鲜明的部分，fieldChecks必须有3到4条。executiveSummary不超过700个中文字符，每个section正文不超过900个中文字符。正文要自然分段和分点，句末用真实[E编号]引用，不能直接拼接岗位原始标题或宽表格。官方/法规/实测可直接笃定陈述，历史方志/文献说明出处，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。选址题必须综合平缓地形、轨道与道路万人疏散能力、既有文旅硬化场地、保护红线、生态声学和法规前置条件，必须在摘要中明确写出第一梯队、第二梯队和不推荐梯队及理由。大王山具备地铁3号线、云巴和湘江欢乐城/电影小镇等成熟文旅片区条件时，应明确将其列为大型演艺首选第一梯队，同时区分岳麓山核心风景名胜保护约束，以及鹅羊山/秀峰山适合中等规模户外活动的定位。即使数据仍需核验，也要给出基于现有证据的暂定排序，不得写‘暂不能给出可靠排序’或回避结论，落地前置核验另列。任何未核实内容标注待核。整个JSON控制在5000 token内。";
   try {
     const modelPersonal = { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(6000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } };
     const result = await complete(modelPersonal, system, JSON.stringify(payload), signal);

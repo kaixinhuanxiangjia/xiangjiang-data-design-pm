@@ -7,7 +7,10 @@ export type WebHit = {
   url: string;
   excerpt: string;
   sourceType: "联网检索";
+  credibility?: EvidenceCredibility;
 };
+
+export type EvidenceCredibility = "官方/法规/实测" | "历史方志/文献" | "非官方/公众号与民间分享" | "地方传说";
 
 export type WebSearchOptions = {
   /** Additional, domain-specific queries. They are searched independently and merged. */
@@ -16,6 +19,8 @@ export type WebSearchOptions = {
   limit?: number;
   /** Hard wall-clock budget for all providers. Defaults to seven seconds. */
   timeoutMs?: number;
+  /** Add public Chinese community and field-experience query variants. Defaults to true. */
+  includeCommunitySources?: boolean;
 };
 
 type FetchInit = RequestInit & { dispatcher?: unknown };
@@ -181,6 +186,21 @@ async function googleNewsRss(query: string, signal: AbortSignal): Promise<WebHit
 }
 
 const stopTerms = new Set(["的", "与", "和", "及", "如何", "哪些", "哪个", "哪一座", "国内外", "近期", "研究", "案例", "相关", "一个"]);
+const communitySuffixes = ["公众号", "知乎 体验", "豆瓣 讨论", "户外 游记 攻略"];
+
+function classifyCredibility(title: string, url: string): EvidenceCredibility {
+  const text = `${title} ${url}`.normalize("NFKC").toLowerCase();
+  if (/(传说|相传|据传|民间故事|神话)/.test(text)) return "地方传说";
+  if (/(微信公众号|公众号|知乎|豆瓣|小红书|游记|攻略|徒步|户外|自媒体|论坛|blog|xhs|zhihu|douban)/.test(text)) return "非官方/公众号与民间分享";
+  if (/(志|史话|书院史|摩崖|碑刻|古籍|方志|文献|历史)/.test(text)) return "历史方志/文献";
+  if (/(\.gov\.cn|gov\.cn|政府|规划|条例|保护规划|实测|测绘|osm|openstreetmap)/.test(text)) return "官方/法规/实测";
+  return "非官方/公众号与民间分享";
+}
+
+function withCredibility(hit: WebHit): WebHit {
+  return { ...hit, credibility: hit.credibility ?? classifyCredibility(hit.title, hit.url) };
+}
+
 /**
  * Entities that anchor a result to this project. Generic search engines often
  * return a similarly named forum or product page for a query such as
@@ -232,7 +252,10 @@ export function relevanceScore(hit: Pick<WebHit, "title" | "excerpt">, queries: 
 }
 
 function normaliseQueries(query: string | string[], options: WebSearchOptions): string[] {
-  const values = [...(Array.isArray(query) ? query : [query]), ...(options.queries ?? [])];
+  const base = [...(Array.isArray(query) ? query : [query]), ...(options.queries ?? [])];
+  const values = options.includeCommunitySources === false
+    ? base
+    : [...base, ...base.flatMap((value) => communitySuffixes.map((suffix) => `${value} ${suffix}`))];
   return [...new Set(values.map((value) => value.trim().slice(0, 500)).filter(Boolean))].slice(0, 8);
 }
 
@@ -253,7 +276,7 @@ export async function webSearch(query: string | string[], signal: AbortSignal, l
       const key = `${hit.title}|${hit.url}|${hit.excerpt.slice(0, 120)}`.normalize("NFKC").replace(/\s+/g, "");
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      merged.push(hit);
+      merged.push(withCredibility(hit));
       if (merged.length >= limit) return merged;
     }
   }

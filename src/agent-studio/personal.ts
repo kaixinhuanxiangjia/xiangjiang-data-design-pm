@@ -8,6 +8,7 @@ export const providers = [
   ["火山方舟 · 豆包", "https://ark.cn-beijing.volces.com/api/v3"],
   ["MiniMax", "https://api.minimaxi.com/v1"],
   ["腾讯混元", "https://api.hunyuan.cloud.tencent.com/v1"],
+  ["腾讯 TokenHub", "https://tokenhub.tencentmaas.com/v1"],
   ["百度千帆", "https://qianfan.baidubce.com/v2"],
   ["OpenAI", "https://api.openai.com/v1"],
   ["Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"],

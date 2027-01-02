@@ -31,10 +31,10 @@ const c = {
   model: "model-c",
   key: "fake-credential-three",
 };
-it("accepts 17 presets and normalizes custom URLs without credentials, queries or local access", () => {
+it("accepts 18 presets and normalizes custom URLs without credentials, queries or local access", () => {
   expect(
     new Set(providers.map(([, url]) => endpointSchema.parse(url))).size,
-  ).toBe(17);
+  ).toBe(18);
   expect(
     endpointSchema.parse(
       "https://gateway.example.org/api/v1/chat/completions/",

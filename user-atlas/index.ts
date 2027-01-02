@@ -3,6 +3,9 @@ declare const ATLAS_CONNECTED: boolean;
 import { namedHills, toggleHill } from "./selection";
 import icons from "./icons.json";
 import { mount, tiles } from "./map";
+import { mountPMClient, type PMDiagnosis, type PMSpatialLayout } from "./pm-client";
+import { mountPMGraph } from "./pm-graph-panel";
+import { mountPMReportView } from "./pm-report-view";
 function $(s: "dialog"): HTMLDialogElement;
 function $(s: string): HTMLElement;
 function $(s: string) {
@@ -568,6 +571,85 @@ const portal = ATLAS_CONNECTED
       },
     )
   : undefined;
+
+// The native PM surface lives inside the atlas shell. It shares the existing
+// dark theme, map camera and right-hand report rail instead of opening a second
+// page or iframe.
+let pmContext: { question: string; places: string[]; role: string; diagnosis?: PMDiagnosis } | undefined;
+const placeId = (name: string) => all.find((key) => tiles[key].name === name) || all.find((key) => name.includes(tiles[key].name));
+const showPMLayout = (layout: PMSpatialLayout) => {
+  const id = placeId(layout.mountain);
+  if (!id) return;
+  view.showSpatial(layout);
+  root.dataset.local = "1";
+  $("#place").textContent = layout.mountain;
+  $("#credit").textContent = "Copernicus";
+};
+const reportView = mountPMReportView({
+  sidehead: $("#sidehead"),
+  scroll: $("#scroll"),
+  bottom: $("#bottom"),
+  onAnchor: (layout, index) => {
+    showPMLayout(layout);
+    view.focusDesign(index);
+  },
+  onEvidence: (id, item) => dialog("证据 " + id, `<p><b>${safe(item?.credibility || item?.sourceType || "来源摘录")}</b></p><p>${safe(item?.title || "来源摘录")}</p><p>${safe(item?.excerpt || "该证据片段已在终稿中用于支撑判断。")}</p>${item?.url ? `<a href="${safe(item.url)}" target="_blank" rel="noreferrer">打开来源 ↗</a>` : ""}`),
+});
+// Native 3D PM pins are the other direction of the report/map link. Selecting
+// one keeps the matching report card visible and highlighted.
+$("#map").addEventListener("designpick", (event) => {
+  const detail = (event as CustomEvent<{ index?: number; mountain?: string }>).detail;
+  if (!detail || typeof detail.index !== "number") return;
+  const report = reportView.getReport();
+  const layout = report?.spatialLayout?.find((item) => item.mountain === detail.mountain);
+  if (layout) reportView.selectAnchor(layout, detail.index);
+});
+const pmGraph = mountPMGraph({
+  onDirection: (directionId) => {
+    const diagnosis = pmContext?.diagnosis || pmGraph.getDiagnosis();
+    if (pmContext && diagnosis) void pmClient.runDirection(pmContext.question, pmContext.places, pmContext.role, diagnosis, directionId);
+  },
+  onReport: (report) => {
+    reportView.render(report);
+    const first = report.spatialLayout?.[0];
+    if (first) showPMLayout(first);
+    root.dataset.screen = "2";
+    root.classList.add("studying");
+  },
+  onLayout: (layout) => showPMLayout(layout),
+  onReplay: (file) => { pmGraph.panel.hidden = false; void pmClient.replay(file); },
+});
+pmGraph.panel.hidden = true;
+const pmClient = mountPMClient({
+  graph: pmGraph,
+  setBusy: (busy) => {
+    root.classList.toggle("pm-running", busy);
+    if (busy) root.classList.add("studying");
+    input.disabled = busy;
+  },
+});
+const startPM = (value: string, selectedPlaces: string[], role: string) => {
+  const questionText = value.trim();
+  if (!questionText) return;
+  const names = selectedPlaces.length ? selectedPlaces : ["鹅羊山"];
+  pmContext = { question: questionText, places: names, role };
+  pmGraph.panel.hidden = false;
+  root.classList.add("studying");
+  root.dataset.screen = "2";
+  root.dataset.local = "1";
+  $("#home").hidden = true;
+  $("#tooltip").hidden = true;
+  const first = placeId(names[0]);
+  if (first) {
+    view.set(first, 1);
+    $("#place").textContent = names[0];
+    $("#credit").textContent = "Copernicus";
+  }
+  maptools();
+  void pmClient.run(questionText, names, role).then(() => {
+    if (pmGraph.getDiagnosis()) pmContext!.diagnosis = pmGraph.getDiagnosis();
+  });
+};
 function act(key: string) {
   if (portal?.handle(key)) return;
   if (key.startsWith("pick-")) {
@@ -584,7 +666,9 @@ function act(key: string) {
   }
   switch (key) {
     case "sample":
-      go(2);
+      input.value = task;
+      selectHills(["eyang"]);
+      startPM(task, ["鹅羊山"], mode);
       break;
     case "clear":
       compare = false;
@@ -823,17 +907,7 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", (e) => {
   e.preventDefault();
   if (e.target === $("#question")) {
-    if (portal) {
-      portal.handle("start");
-      return;
-    }
-    if (compare) {
-      act("compareInfo");
-      return;
-    }
-    if (input.value !== task || places[0] !== "eyang" || mode !== "设计研究")
-      dialog("研究示例", "<p>本次预览未连接模型，可继续查看鹅羊山的预设研究。</p>" + link(2, "进入示例研究"));
-    else go(2);
+    startPM(input.value, places.map((key) => tiles[key].name), mode);
   } else ask(($("#follow input") as HTMLInputElement).value);
 });
 window.addEventListener("keydown", (e) => {

@@ -4,6 +4,53 @@ import { position } from "./analysis";
 
 export type Phase = "base" | "before" | "after" | "diff";
 export type DesignDisplay = { phase: Phase; route: boolean; mass: boolean; selected: number };
+export type SpatialDesignNode = {
+  code?: string;
+  name: string;
+  kind?: string;
+  coordinates?: [number, number];
+  tileAt: [number, number];
+  program?: string;
+  basis?: string;
+};
+export type SpatialDesignLayout = { mountain: string; nodes: SpatialDesignNode[]; path?: number[] };
+
+/** Keep only model-selected nodes that can be projected onto the native tile.
+ *
+ * The PM response is a network boundary, so this small normalizer prevents a
+ * malformed node from shifting the remaining route indices or poisoning the
+ * Three.js layer with NaN coordinates. It is exported separately so the API
+ * adapter and tests can validate the same contract without mounting a canvas.
+ */
+export function normalizeSpatialLayout(layout: SpatialDesignLayout): SpatialDesignLayout {
+  const nodes: SpatialDesignNode[] = [];
+  const indexMap = new Map<number, number>();
+  (Array.isArray(layout.nodes) ? layout.nodes : []).forEach((node, index) => {
+    if (
+      !node ||
+      typeof node.name !== "string" ||
+      !node.name.trim() ||
+      !Array.isArray(node.tileAt) ||
+      node.tileAt.length !== 2 ||
+      !node.tileAt.every((value) => typeof value === "number" && Number.isFinite(value))
+    )
+      return;
+    indexMap.set(index, nodes.length);
+    nodes.push({ ...node, name: node.name.trim(), tileAt: [node.tileAt[0], node.tileAt[1]] });
+  });
+  const path = Array.isArray(layout.path)
+    ? layout.path
+        .filter((index): index is number => Number.isInteger(index) && indexMap.has(index))
+        .map((index) => indexMap.get(index)!)
+    : [];
+  return { mountain: String(layout.mountain || ""), nodes, ...(path.length ? { path } : {}) };
+}
+
+/** Return the node order used to draw a PM route. */
+export function spatialRouteIndices(layout: SpatialDesignLayout): number[] {
+  const normalized = normalizeSpatialLayout(layout);
+  return normalized.path?.length ? normalized.path : normalized.nodes.map((_, index) => index);
+}
 
 // The model stays in local tile kilometres. DOM labels use independent screen coordinates.
 export function designLayer(
@@ -19,6 +66,7 @@ export function designLayer(
   let group: T.Group | undefined;
   let anchors: { pin: HTMLButtonElement; v: T.Vector3 }[] = [];
   let focus: T.Vector3[] = [];
+  let spatialRings: T.Mesh[] = [];
   function clear(redraw = true) {
     if (!group) return;
     group.removeFromParent();
@@ -31,6 +79,7 @@ export function designLayer(
     group = undefined;
     anchors = [];
     focus = [];
+    spatialRings = [];
     overlay.replaceChildren();
     el.classList.remove("has-design");
     if (redraw) draw();
@@ -186,8 +235,79 @@ export function designLayer(
       used.push([x + offset, y]);
     }
   }
+  /** Render a PM-produced layout directly on the current atlas tile. Coordinates
+   * are the real local tile positions returned by spatial-tool. This adapter is
+   * intentionally independent from the legacy scenario Plan contract. */
+  function showSpatial(layout: SpatialDesignLayout, selected = 0) {
+    layout = normalizeSpatialLayout(layout);
+    clear(false);
+    const layer = new T.Group();
+    group = layer;
+    scene.add(layer);
+    el.classList.add("has-design");
+    const nodes = layout.nodes;
+    const active = nodes.length ? Math.max(0, Math.min(nodes.length - 1, Math.trunc(selected))) : 0;
+    focus = nodes.map((node) => surface(node.tileAt));
+    const order = spatialRouteIndices(layout);
+    const routePoints = order.map((index) => focus[index]).filter((point): point is T.Vector3 => !!point);
+    if (routePoints.length > 1) {
+      const geometry = new T.BufferGeometry().setFromPoints(routePoints);
+      const line = new T.Line(geometry, new T.LineBasicMaterial({ color: 0x8b7dff, transparent: true, opacity: 0.9, depthTest: false }));
+      line.renderOrder = 12;
+      layer.add(line);
+    }
+    nodes.forEach((node, index) => {
+      const at = focus[index];
+      const disc = new T.Mesh(
+        new T.CylinderGeometry(0.035, 0.035, 0.006, 40),
+        new T.MeshBasicMaterial({ color: 0x8b7dff, transparent: true, opacity: 0.9, depthTest: false }),
+      );
+      disc.position.copy(at);
+      disc.renderOrder = 13;
+      layer.add(disc);
+      const ring = new T.Mesh(
+        new T.RingGeometry(0.043, 0.05, 40).rotateX(-Math.PI / 2),
+        new T.MeshBasicMaterial({
+          color: index === active ? 0xffffff : 0x4830ff,
+          transparent: true,
+          opacity: 1,
+          depthTest: false,
+          side: T.DoubleSide,
+        }),
+      );
+      ring.position.copy(at);
+      ring.position.y += 0.006;
+      ring.renderOrder = 14;
+      layer.add(ring);
+      spatialRings.push(ring);
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "design-pin pm-spatial-pin";
+      pin.dataset.node = String(index + 1);
+      pin.dataset.mountain = layout.mountain;
+      pin.setAttribute("aria-pressed", String(index === active));
+      pin.setAttribute("aria-label", `${node.code || String(index + 1).padStart(2, "0")} ${node.name}`);
+      pin.innerHTML = `<b>${node.code || String(index + 1).padStart(2, "0")}</b><span>${node.name}</span>`;
+      pin.title = [node.program, node.basis].filter(Boolean).join(" · ");
+      pin.onclick = () => el.dispatchEvent(new CustomEvent("designpick", { detail: { index, node, mountain: layout.mountain } }));
+      overlay.append(pin);
+      anchors.push({ pin, v: surface(node.tileAt, 0.03) });
+    });
+    draw();
+  }
+  function selectSpatial(index: number) {
+    const selected = Math.max(0, Math.min(spatialRings.length - 1, Math.trunc(index)));
+    anchors.forEach(({ pin }, i) => pin.setAttribute("aria-pressed", String(i === selected)));
+    spatialRings.forEach((ring, i) => {
+      const material = ring.material as T.MeshBasicMaterial;
+      material.color.setHex(i === selected ? 0xffffff : 0x4830ff);
+    });
+    draw();
+  }
   return {
     show,
+    showSpatial,
+    selectSpatial,
     clear,
     render,
     isActive: () => !!group,

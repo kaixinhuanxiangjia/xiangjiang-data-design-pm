@@ -62,6 +62,7 @@ describe("可插拔联网检索", () => {
     vi.stubGlobal("fetch", fetcher);
     const hits = await webSearch("岳麓山 音乐节", new AbortController().signal, { limit: 5 });
     expect(hits.some((hit) => hit.title.includes("岳麓山音乐节"))).toBe(true);
+    expect(hits.find((hit) => hit.title.includes("岳麓山音乐节"))?.credibility).toBe("非官方/公众号与民间分享");
     expect(hits.some((hit) => hit.title.includes("无关天气"))).toBe(false);
     expect(relevanceScore({ title: "岳麓山音乐节", excerpt: "交通组织" }, ["岳麓山 音乐节"])).toBeGreaterThan(0);
     expect(relevanceScore({ title: "无关天气", excerpt: "气温" }, ["岳麓山 音乐节"])).toBe(0);

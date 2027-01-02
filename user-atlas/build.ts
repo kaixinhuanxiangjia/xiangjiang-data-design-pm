@@ -43,7 +43,7 @@ const html = read("user-atlas/page.html")
     "/*style*/",
     () =>
       read("user-atlas/style.css") +
-      (connected ? read("user-atlas/portal.css") + read("user-atlas/design.css") : ""),
+      (connected ? read("user-atlas/portal.css") + read("user-atlas/design.css") + read("user-atlas/pm.css") : ""),
   )
   .replace("/*js*/", () => js.replace(/<\/script/gi, "<\\/script"))
   .replace(

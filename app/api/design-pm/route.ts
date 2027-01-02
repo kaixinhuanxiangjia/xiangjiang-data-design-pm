@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { allowed } from "@/src/agent-studio/team";
 import { personalSchema } from "@/src/agent-studio/personal";
+import { envPersonal } from "@/src/agent-studio/env-personal";
 import { listPMRuns, readPMRun, savePMRun } from "@/src/design-pm/run-store";
 
 export const runtime = "nodejs";
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
   }
   if (input.action === "pm-diagnose") {
     try {
-      const result = await diagnose({ question: input.question, places: input.places, role: input.role, personal: input.personal, signal: req.signal });
+      const result = await diagnose({ question: input.question, places: input.places, role: input.role, personal: input.personal ?? envPersonal(), signal: req.signal });
       return json({ type: "diagnosis", diagnosis: result });
     } catch (error) {
       return fail(error instanceof Error ? error.message : "诊断失败", 502);
@@ -88,7 +89,7 @@ export async function POST(req: Request) {
       try {
         send({ type: "run_start", runId });
         if (!diagnosisResult) {
-          diagnosisResult = await diagnose({ question: input.question, places: input.places, role: input.role, personal: input.personal, signal });
+          diagnosisResult = await diagnose({ question: input.question, places: input.places, role: input.role, personal: input.personal ?? envPersonal(), signal });
         }
         // Keep the stream contract stable when the caller supplies a diagnosis
         // from the first request or asks execute to create one here.
@@ -99,7 +100,7 @@ export async function POST(req: Request) {
           role: input.role,
           diagnosis: diagnosisResult,
           directionId: input.directionId,
-          personal: input.personal,
+          personal: input.personal ?? envPersonal(),
           signal,
           onEvent: send,
         });

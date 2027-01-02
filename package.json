@@ -20,6 +20,7 @@
     "start": "next start",
     "test": "vitest run",
     "verify:pm": "node --import tsx scripts/verify-pm-brain.mjs",
+    "pm:local": "node scripts/pm-local.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint app src tests user-atlas",
     "build:atlas": "node --import tsx user-atlas/build.ts public/atlas --connected"

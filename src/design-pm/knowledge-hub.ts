@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { classics, searchClassics, type ClassicRecord } from "./classics";
-import { webSearch, type WebHit } from "./web-search";
+import { webSearch, type EvidenceCredibility, type WebHit } from "./web-search";
 
 export type HubSource = "training.sqlite" | "team-knowledge" | "classics" | "spatial" | "web";
 export type HubEvidence = {
@@ -12,6 +12,7 @@ export type HubEvidence = {
   excerpt: string;
   source: HubSource;
   sourceType: string;
+  credibility?: EvidenceCredibility;
   hill?: string;
   dimension?: string;
   precision?: string;
@@ -44,6 +45,7 @@ type TeamEntry = {
   dimension?: unknown;
   agent?: unknown;
   objects?: unknown;
+  credibility?: unknown;
 };
 const safeText = (value: unknown, max = 1200) =>
   typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
@@ -207,6 +209,13 @@ function toEvidence(item: TeamEntry, index: number, source: HubSource): HubEvide
     excerpt,
     source,
     sourceType: safeText(item.sourceType) || safeText(item.source) || (source === "training.sqlite" ? "本地训练库" : "团队知识库"),
+    credibility: source === "classics"
+      ? (/(传说|相传|据传)/.test(`${title} ${excerpt}`) ? "地方传说" : "历史方志/文献")
+      : source === "spatial"
+        ? "官方/法规/实测"
+        : item.credibility === "官方/法规/实测" || item.credibility === "历史方志/文献" || item.credibility === "非官方/公众号与民间分享" || item.credibility === "地方传说"
+          ? item.credibility
+          : "非官方/公众号与民间分享",
     hill: hills[0],
     dimension: safeText(item.dimension) || safeText(item.agent),
     objects: Array.isArray(item.objects) ? item.objects.slice(0, 12) : undefined,
@@ -221,6 +230,7 @@ function classicEvidence(items: ClassicRecord[]): HubEvidence[] {
     excerpt: item.excerpt,
     source: "classics" as const,
     sourceType: item.sourceType || "本地史料/知识库",
+    credibility: /(传说|相传|据传)/.test(`${item.title} ${item.excerpt}`) ? "地方传说" : "历史方志/文献",
     hill: item.hills[0],
   }));
 }
@@ -247,6 +257,7 @@ function spatialEvidence(items: unknown[]): HubEvidence[] {
       excerpt: description,
       source: "spatial" as const,
       sourceType: "真实空间数据",
+      credibility: "官方/法规/实测",
       hill,
       precision: safeText(item.precision),
       objects: [item],
@@ -303,6 +314,7 @@ export async function queryKnowledgeHub(input: KnowledgeHubQuery = {}): Promise<
       excerpt: item.excerpt,
       source: "web",
       sourceType: item.sourceType || "联网检索",
+      credibility: item.credibility,
     }));
   }
   const unique = new Map<string, HubEvidence>();
