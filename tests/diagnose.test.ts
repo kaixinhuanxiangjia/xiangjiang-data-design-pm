@@ -62,6 +62,9 @@ describe("设计 PM 诊断器", () => {
     expect(result.modelUsed).toBe("deepseek-chat");
     expect(result.fallbackUsed).toBe(false);
     expect(result.methodDecision.methods).toEqual(["discover", "service", "prototype"]);
+    expect(Array.from(result.clarifyQuestion).length).toBeLessThanOrEqual(65);
+    expect(result.clarifyQuestion).toContain("岳麓山");
+    expect(result.clarifyQuestion.endsWith("可以吗？")).toBe(true);
     const systemPrompt = vi.mocked(complete).mock.calls[0]?.[1] ?? "";
     const userPrompt = vi.mocked(complete).mock.calls[0]?.[2] ?? "";
     expect(systemPrompt).toContain("coreTensionAndAssumptions");

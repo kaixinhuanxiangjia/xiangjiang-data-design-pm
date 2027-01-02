@@ -58,6 +58,25 @@ const intentHints = [
 const factHints = ["海拔", "高度", "多高", "高多少", "坐标", "经纬度", "哪个入口", "对应哪个站", "几号线", "距离", "步行几分钟", "面积"];
 const cleanQuestion = (value: string) => value.normalize("NFKC").replace(/\s+/g, " ").trim();
 
+function compactClarify(question: string, places: string[], candidate = "") {
+  const raw = cleanQuestion(candidate).replace(/[\r\n]+/g, "");
+  const place = places[0] || (question.match(/岳麓山|大王山|书堂山|鹅羊山|秀峰山|谷山|凤凰山|天马山|狮峰山|昭山|麻潭山/)?.[0] ?? "目标山体");
+  // Accept a model insight only when it already has the requested two-beat,
+  // place-specific shape. Longer academic prompts are replaced by a compact
+  // PM decision so the front end stays readable under every model response.
+  if (raw.length <= 65 && raw.includes(place) && /。/.test(raw) && /吗[？?]?$/.test(raw)) return raw;
+  if (/湖南大学|湖大|岳麓书院|爱晚亭|融合|校园/.test(question)) {
+    return `核心矛盾：${place}游客流线与师生日常流线相挤。先从校园—山脚分流与共享切入，可以吗？`;
+  }
+  if (/演唱会|音乐节|演艺|活动|选址/.test(question)) {
+    return `核心矛盾：活动规模与${place}承载、生态红线相撞。先从集散承载切入，可以吗？`;
+  }
+  if (/文化|历史|文脉|古渡|书院/.test(question)) {
+    return `核心矛盾：${place}游客打卡与居民日常使用相挤。先从日常共享切入，可以吗？`;
+  }
+  return `核心矛盾：${place}使用需求与保护边界相撞。先从可达性与承载切入，可以吗？`;
+}
+
 /** Keep this gate deliberately narrow. Open-ended research always goes to PM diagnosis. */
 export function isFastFactQuery(question: string) {
   const q = cleanQuestion(question);
@@ -126,9 +145,7 @@ function fallbackDiagnosis(question: string, places: string[], role: string, con
       ? "问题把‘适合’默认为场地容量，但大型活动还同时受到交通集散、生态坡度、文化保护和社区收益的约束。"
       : "问题表面上要求一个空间答案，背后同时牵涉使用者日常、山江文脉和长期运营机制，不能把单个地标或一次活动当成整体结论。",
     needsClarification: true,
-    clarifyQuestion: comparison
-      ? "你更看重一场活动的即时承载规模，还是希望它成为居民和游客都能持续使用的公共文化机制？"
-      : "你希望先改善哪类人的哪一段真实经历，并愿意用什么结果判断这次设计确实改变了处境？",
+    clarifyQuestion: compactClarify(question, places),
     directions,
     methodDecision: {
       methods,
@@ -168,7 +185,7 @@ function normalizeModelDiagnosis(value: unknown, input: DiagnosisInput, context:
     modelUsed: input.personal?.model ?? "design-pm-model",
     fallbackUsed: false,
   });
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return { ...parsed.data, clarifyQuestion: compactClarify(input.question, input.places ?? [], parsed.data.clarifyQuestion) };
   return fallbackDiagnosis(input.question, input.places ?? [], input.role ?? "设计研究", context);
 }
 
@@ -217,7 +234,7 @@ export async function diagnosePM(
   }
   if (!personal) return fallbackDiagnosis(normalizedQuestion, normalizedPlaces, role, context);
   try {
-    const system = `你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。只返回一个合法 JSON 对象，不要 Markdown、注释或额外文字。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择 2 到 3 个 ID。
+    const system = `你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。只返回一个合法 JSON 对象，不要 Markdown、注释或额外文字。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择 2 到 3 个 ID。clarifyQuestion 是前台第一屏文案，必须极度凝练，总长不超过65个中文字符，严格两句。第一句点破带真实山名、地标、人群或流线的核心空间矛盾，第二句只提出一个 PM 推荐切口并以“可以吗？”收尾，禁止分类清单、学术套话和多个问题。
 
 JSON 必须严格符合以下结构和类型约束：
 {

@@ -50,6 +50,7 @@ export type PMReport = {
 };
 export type PMEvent =
   | { type: "run_start"; [key: string]: unknown }
+  | { type: "stage"; message: string; taskId?: string; round?: number }
   | { type: "diagnosis"; diagnosis: PMDiagnosis }
   | { type: "plan"; plan: PMPlan; round?: number }
   | { type: "tool_called"; taskId: string; tool: string; queries?: string[] }
@@ -94,18 +95,20 @@ async function post(payload: Record<string, unknown>, signal?: AbortSignal) {
 }
 
 export function mountPMClient(options: PMClientOptions) {
-  let activeController: AbortController | undefined;
-  const begin = () => { activeController?.abort(); activeController = new AbortController(); return activeController.signal; };
-  const stop = () => activeController?.abort();
+  let researchController: AbortController | undefined;
+  let historyController: AbortController | undefined;
+  const beginResearch = () => { researchController?.abort(); researchController = new AbortController(); return researchController.signal; };
+  const beginHistory = () => { historyController?.abort(); historyController = new AbortController(); return historyController.signal; };
+  const stop = () => { researchController?.abort(); historyController?.abort(); };
   const diagnose = async (question: string, places: string[], role: string) => {
-    const signal = begin();
+    const signal = beginResearch();
     const response = await post({ action: "pm-diagnose", question, places, role }, signal);
     const value = (await response.json()) as { diagnosis?: PMDiagnosis };
     if (!value.diagnosis) throw new Error("诊断响应缺少 diagnosis");
     return value.diagnosis;
   };
   const execute = async (question: string, places: string[], role: string, diagnosis: PMDiagnosis, directionId: string) => {
-    const signal = begin();
+    const signal = beginResearch();
     const response = await post({ action: "pm-execute", question, places, role, diagnosis, directionId }, signal);
     if (!response.body) throw new Error("研究响应没有流");
     const reader = response.body.getReader();
@@ -149,7 +152,7 @@ export function mountPMClient(options: PMClientOptions) {
     finally { options.setBusy(false); }
   };
   const listRuns = async (limit = 50) => {
-    const signal = begin();
+    const signal = beginHistory();
     const response = await post({ action: "pm-runs", limit }, signal);
     const value = (await response.json()) as { runs?: PMRunSummary[] };
     return Array.isArray(value.runs) ? value.runs : [];
@@ -157,7 +160,7 @@ export function mountPMClient(options: PMClientOptions) {
   const loadRun = async (id: string) => {
     options.setBusy(true);
     try {
-      const signal = begin();
+      const signal = beginHistory();
       const response = await post({ action: "pm-run", id }, signal);
       const value = (await response.json()) as PMRunEnvelope;
       options.graph.reset();
@@ -173,7 +176,8 @@ export function mountPMClient(options: PMClientOptions) {
   const replay = async (file: string) => {
     options.setBusy(true);
     try {
-      const response = await fetch(`/research/${encodeURIComponent(file)}.json`, { cache: "no-store" });
+      const signal = beginHistory();
+      const response = await fetch(`/research/${encodeURIComponent(file)}.json`, { cache: "no-store", signal });
       if (!response.ok) throw new Error(`找不到研究轨迹 ${file}`);
       const value = (await response.json()) as { diagnosis?: PMDiagnosis; report?: PMReport; events?: PMEvent[] };
       options.graph.reset();

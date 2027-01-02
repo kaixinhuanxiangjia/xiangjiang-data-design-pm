@@ -72,4 +72,16 @@ describe("Urban atlas V1.1", () => {
     expect(toggleHill(ids, "y")).toEqual(["g"]);
     expect(toggleHill(["a", "b", "c"], "d")).toEqual(["a", "b", "c", "d"]);
   });
+  it("resolves place aliases before a stale map selection", () => {
+    expect(namedHills("未来湖南大学如何处理与爱晚亭的关系？", {
+      yuelu: { name: "岳麓山" },
+      dawang: { name: "大王山" },
+      shutang: { name: "书堂山" },
+    })).toEqual(["yuelu"]);
+    expect(namedHills("铜官窑与欧阳询的文脉如何进入湘江2035？", {
+      yuelu: { name: "岳麓山" },
+      dawang: { name: "大王山" },
+      shutang: { name: "书堂山" },
+    })).toEqual(["shutang"]);
+  });
 });

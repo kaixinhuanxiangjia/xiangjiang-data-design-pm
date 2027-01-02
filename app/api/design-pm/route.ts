@@ -94,6 +94,7 @@ export async function POST(req: Request) {
         // Keep the stream contract stable when the caller supplies a diagnosis
         // from the first request or asks execute to create one here.
         send({ type: "diagnosis", diagnosis: diagnosisResult });
+        send({ type: "stage", message: "设计 PM 正在匹配设计方法并组建 AI 岗位…" });
         const result = await execute({
           question: input.question,
           places: input.places,

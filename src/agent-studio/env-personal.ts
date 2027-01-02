@@ -6,7 +6,7 @@ export function envPersonal(): Personal | undefined {
   if (!key) return undefined;
   const parsed = personalSchema.safeParse({
     endpoint: process.env.LLM_BASE_URL?.trim() || "https://api.deepseek.com",
-    model: process.env.LLM_MODEL?.trim() || "deepseek-chat",
+    model: (() => { const configured = process.env.LLM_MODEL?.trim(); return configured && configured !== "deepseek-flash" ? configured : "deepseek-chat"; })(),
     key,
     options: { maxTokens: 3000, timeout: 120, thinking: "disabled" },
   });

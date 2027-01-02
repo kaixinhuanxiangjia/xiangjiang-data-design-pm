@@ -67,6 +67,7 @@ export type Reflection = {
 
 export type PMEvent =
   | { type: "plan"; plan: PMPlan; round: number }
+  | { type: "stage"; message: string; taskId?: string; round?: number }
   | { type: "tool_called"; taskId: string; tool: ToolId; queries: string[] }
   | { type: "tool_result"; taskId: string; tool: ToolId; count: number; evidenceIds: string[] }
   | { type: "task_start"; task: PMTask; round: number }
@@ -355,6 +356,13 @@ function layoutFor(task: PMTask, profiles: MountainSpatialProfile[], anchors: An
 }
 
 async function callTool(task: PMTask, tool: ToolId, input: OrchestrationInput, profiles: MountainSpatialProfile[], signal: AbortSignal, emit: (event: PMEvent) => void, evidenceOffset: number) {
+  const stageMessage: Record<ToolId, string> = {
+    classics: "正在检索长沙地方志与碑刻原典…",
+    spatial_gis: "正在计算真实地形坡度与轨道站点步行距离…",
+    web_search: "正在联网检索最新报道与民间分享…",
+    team_kb: "正在检索团队知识库中的约束与历史资料…",
+  };
+  emit({ type: "stage", taskId: task.id, message: stageMessage[tool] });
   emit({ type: "tool_called", taskId: task.id, tool, queries: task.searchQueries });
   let evidence: PMEvidence[] = [];
   let nextProfiles = profiles;

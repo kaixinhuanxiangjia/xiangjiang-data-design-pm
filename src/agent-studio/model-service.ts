@@ -8,6 +8,7 @@ import {
   modelId,
   protocol,
 } from "./personal";
+import { configureSystemProxy, detectSystemProxy } from "./proxy";
 
 const blocked = new BlockList();
 for (const [base, mask] of [
@@ -31,6 +32,23 @@ for (const [base, mask] of [
 export const publicAddress = (ip: string) => isIPv4(ip) && !blocked.check(ip);
 const limit = 4 * 1024 * 1024;
 class ConnectionError extends Error {}
+
+type FetchInit = RequestInit & { dispatcher?: unknown };
+async function fetchWithSystemProxy(url: string, init: FetchInit, signal: AbortSignal) {
+  configureSystemProxy();
+  const proxy = detectSystemProxy();
+  if (proxy) {
+    try {
+      const importer = new Function("return import('undici')") as () => Promise<{ fetch: typeof fetch; ProxyAgent: new (url: string) => unknown }>;
+      const undici = await importer();
+      return await undici.fetch(url, { ...init, signal, dispatcher: new undici.ProxyAgent(proxy) } as FetchInit);
+    } catch {
+      // Native fetch remains the fallback when the optional undici dispatcher
+      // is unavailable. NODE_USE_ENV_PROXY is set by configureSystemProxy.
+    }
+  }
+  return fetch(url, { ...init, signal });
+}
 async function custom(
   url: URL,
   headers: Record<string, string>,
@@ -101,7 +119,7 @@ async function call(
   path: string,
   parent: AbortSignal,
   body?: object,
-  seconds = 20,
+  seconds = 150,
 ) {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(seconds * 1000)]);
   const headers: Record<string, string> = {
@@ -115,14 +133,14 @@ async function call(
   const target = p.endpoint + path;
   try {
     const response = preset(p.endpoint)
-      ? await fetch(target, {
+      ? await fetchWithSystemProxy(target, {
           method: body ? "POST" : "GET",
           headers,
           body: content,
           cache: "no-store",
           signal,
           redirect: "error",
-        })
+        }, signal)
       : await custom(new URL(target), headers, content, signal);
     if (!response.ok) {
       const reason = await json(response).catch(() => null);
@@ -217,7 +235,7 @@ export async function complete(
     anthropic ? "/messages" : "/chat/completions",
     signal,
     messageBody(p, system, user),
-    p.options?.timeout ?? 90,
+    Math.max(150, p.options?.timeout ?? 150),
   );
   const answer =
     anthropic && Array.isArray(result?.content)

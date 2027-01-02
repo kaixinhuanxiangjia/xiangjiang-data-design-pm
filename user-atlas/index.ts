@@ -593,6 +593,9 @@ let reportView: ReturnType<typeof mountPMReportView>;
 $("#map").addEventListener("designpick", (event) => {
   const detail = (event as CustomEvent<{ index?: number; mountain?: string }>).detail;
   if (!detail || typeof detail.index !== "number") return;
+  // Keep the native 3D ring, floating label and report card on the same
+  // selected index when the user clicks the map marker first.
+  view.design.selectSpatial(detail.index);
   const report = reportView.getReport();
   const layout = report?.spatialLayout?.find((item) => item.mountain === detail.mountain);
   if (layout) reportView.selectAnchor(layout, detail.index);
@@ -643,8 +646,10 @@ const pmClient = mountPMClient({
   },
 });
 const openPMHistory = async () => {
-  pmClient.stop();
-  pmGraph.reset();
+  // History reads use a separate controller. Keep an active research stream
+  // alive while the user opens the list, and preserve its graph if the panel
+  // is already running a study.
+  if (pmGraph.panel.hidden) pmGraph.reset();
   pmGraph.panel.hidden = false;
   root.classList.add("studying", "pm-active");
   root.dataset.screen = "2";
@@ -667,7 +672,14 @@ const openPMRun = async (id: string) => {
 const startPM = (value: string, selectedPlaces: string[], role: string) => {
   const questionText = value.trim();
   if (!questionText) return;
-  const names = selectedPlaces.length ? selectedPlaces : ["鹅羊山"];
+  // A stale map selection must never override an explicit place in the new
+  // question. Resolve names and the documented place aliases first, then use
+  // that list for both the camera and the PM request.
+  const mentionedIds = namedHills(questionText, tiles);
+  const selectedIds = selectedPlaces.map((name) => placeId(name)).filter((id): id is string => !!id);
+  const ids = mentionedIds.length ? mentionedIds : selectedIds.length ? selectedIds : ["eyang"];
+  const names = ids.map((id) => tiles[id].name);
+  selectHills(ids);
   pmClient.stop();
   pmGraph.reset();
   view.design.clear();
@@ -975,7 +987,8 @@ window.addEventListener("keydown", (e) => {
     const panel = $("#pm-graph-panel");
     if (panel?.classList.contains("pm-fullscreen")) {
       panel.classList.remove("pm-fullscreen");
-      panel.querySelector<HTMLButtonElement>('[data-pm="fullscreen"]')?.setAttribute("aria-label", "全屏查看图谱");
+      const fullscreenButton = panel.querySelector<HTMLButtonElement>('[data-pm="fullscreen"]');
+      if (fullscreenButton) { fullscreenButton.textContent = "⛶ 放大全屏"; fullscreenButton.setAttribute("aria-label", "全屏查看图谱"); }
       return;
     }
     closePM();

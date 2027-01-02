@@ -135,6 +135,28 @@ html.pm-active .loc { left: calc(min(420px, 38vw) + 28px); }
 #pm-graph-panel .pm-panel-body { height: auto; min-height: 0; flex: 1; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 18px; }
 #pm-graph-panel .pm-head-actions button { padding: 6px 9px; }
 #pm-graph-panel .pm-head-actions button[data-pm="close"] { color: var(--fg); border-color: var(--edge); }
+.pm-live { position: relative; }
+.pm-live time { margin-left: 8px; color: var(--blue); font: 10px/1 "SF Mono", Consolas, monospace; }
+.pm-progress { height: 2px; margin: -7px 0 0; overflow: hidden; background: color-mix(in srgb, var(--edge) 70%, transparent); border-radius: 99px; }
+.pm-progress i { display: block; width: var(--pm-progress, 0%); height: 100%; background: var(--blue); box-shadow: 0 0 10px var(--blue); transition: width .1s linear; }
+.pm-direction-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 8px; }
+.pm-direction-actions button { min-height: 34px; padding: 8px 9px; border-radius: 7px; font-size: 11px; cursor: pointer; }
+.pm-confirm { color: var(--ink); background: var(--active); border: 1px solid var(--active); }
+.pm-secondary { color: var(--fg); background: var(--soft); border: 1px solid var(--edge); }
+.pm-alt-directions { margin-top: 8px; }
+.pm-alt-directions .pm-direction-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.pm-alt-directions .pm-direction { width: auto; padding: 7px 9px; border: 1px solid var(--edge); border-radius: 99px; background: var(--soft); color: var(--fg); font-size: 11px; cursor: pointer; }
+.pm-custom-direction { grid-template-columns: 1fr auto; }
+.pm-custom-direction textarea { min-height: 36px; }
+.pm-locked { padding: 8px 10px; border-left: 2px solid var(--blue); border-radius: 0 7px 7px 0; background: color-mix(in srgb, var(--blue) 12%, var(--soft)); color: var(--reading); font-size: 12px; }
+.pm-locked b { color: var(--blue); font-weight: 500; }
+.pm-dag-phase { display: flex; grid-column: 1 / -1; justify-content: center; gap: 7px; color: var(--muted); font-size: 9px; }
+.pm-dag-column[data-group="研究"], .pm-dag-column[data-group="设计"], .pm-dag-column[data-group="评估"] { grid-row: 3; }
+.pm-dag-nodes > [data-pm-task-id="pm-reflect"] { grid-column: 1 / 3; grid-row: 4; }
+.pm-dag-nodes > [data-pm-task-id="pm-final"] { grid-column: 3; grid-row: 4; }
+.pm-dag-phase span { padding: 3px 7px; border: 1px solid var(--line); border-radius: 99px; background: var(--soft); }
+.pm-running-focus .pm-dag-nodes > [data-pm-task-id="pm-root"] { animation: pm-node-breathe 1.2s ease-in-out infinite; }
+@keyframes pm-node-breathe { 50% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 65%, transparent), 0 0 22px color-mix(in srgb, var(--blue) 32%, transparent); } }
 .pm-graph-frame { height: 220px; min-height: 220px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--panel) 72%, transparent); overflow: hidden; }
 .pm-graph-title { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); color: var(--reading); font-size: 11px; }
 .pm-graph-title button { padding: 3px 7px; font-size: 10px; color: var(--blue); }
@@ -196,7 +218,7 @@ html.pm-active .loc { left: calc(min(420px, 38vw) + 28px); }
 #pm-graph-panel.pm-fullscreen .pm-panel-body { padding: 20px 7vw 28px; }
 #pm-graph-panel.pm-fullscreen .pm-graph-frame { height: min(52vh, 520px); }
 #pm-graph-panel.pm-fullscreen .pm-dag-node { min-height: 56px; }
-.pm-graph-frame { height: 215px; min-height: 195px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 76%, transparent); overflow: hidden; }
+.pm-graph-frame { height: 240px; min-height: 230px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 76%, transparent); overflow: hidden; }
 .pm-graph-title { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; color: var(--reading); border-bottom: 1px solid var(--line); font-size: 11px; }
 .pm-graph-title button { padding: 3px 7px; font-size: 11px; color: var(--blue); background: var(--soft); border: 1px solid var(--edge); border-radius: 5px; }
 .pm-graph { height: calc(100% - 32px); overflow: hidden; padding: 7px; }
@@ -206,7 +228,7 @@ html.pm-active .loc { left: calc(min(420px, 38vw) + 28px); }
 .pm-return-loop .pm-dag-edge { stroke: var(--blue); }
 .pm-dag-loop { stroke-width: 2; stroke-dasharray: 6 4; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--blue) 70%, transparent)); }
 @keyframes pm-dag-flow { to { stroke-dashoffset: -16; } }
-.pm-dag-nodes { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 42px 1fr 42px; gap: 8px; height: 100%; align-items: center; }
+.pm-dag-nodes { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 42px 24px minmax(92px, 1fr) 42px; gap: 8px; min-height: 100%; align-items: center; }
 .pm-dag-nodes > [data-pm-task-id="pm-root"] { grid-column: 1 / -1; justify-self: center; width: min(220px, 72%); }
 .pm-dag-column { min-width: 0; display: flex; flex-direction: column; gap: 5px; align-items: stretch; justify-content: center; height: 100%; }
 .pm-dag-column::before { content: attr(data-group); align-self: center; color: var(--muted); font-size: 9px; letter-spacing: .08em; }
@@ -214,8 +236,8 @@ html.pm-active .loc { left: calc(min(420px, 38vw) + 28px); }
 .pm-dag-nodes > [data-pm-task-id="pm-final"] { grid-column: 3; }
 .pm-dag-node { min-width: 0; padding: 6px 7px; grid-template-columns: 18px 1fr auto; gap: 5px; border-radius: 7px; }
 .pm-dag-node > i { width: 18px; height: 18px; font-size: 9px; }
-.pm-dag-node b { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pm-dag-node small { font-size: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-dag-node b { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-dag-node small { font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pm-dag-node .pm-node-state { font-size: 9px; }
 .pm-direction span, .pm-direction small, .pm-custom-direction textarea { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
 .pm-custom-direction { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
