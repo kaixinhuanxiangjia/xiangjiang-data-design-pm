@@ -61,10 +61,11 @@ const cleanQuestion = (value: string) => value.normalize("NFKC").replace(/\s+/g,
 function compactClarify(question: string, places: string[], candidate = "") {
   const raw = cleanQuestion(candidate).replace(/[\r\n]+/g, "");
   const place = places[0] || (question.match(/岳麓山|大王山|书堂山|鹅羊山|秀峰山|谷山|凤凰山|天马山|狮峰山|昭山|麻潭山/)?.[0] ?? "目标山体");
-  // Accept a model insight only when it already has the requested two-beat,
-  // place-specific shape. Longer academic prompts are replaced by a compact
-  // PM decision so the front end stays readable under every model response.
-  if (raw.length <= 65 && raw.includes(place) && /。/.test(raw) && /吗[？?]?$/.test(raw)) return raw;
+  // Preserve a sharp model insight up to 88 characters. The model may use one
+  // sentence with a question mark instead of the older two-sentence template,
+  // and multi-mountain questions can name their target set in the prompt
+  // without repeating one mountain name in the copy.
+  if (raw.length <= 88 && /[？?]$/.test(raw) && (raw.includes(place) || places.length > 1)) return raw;
   if (/湖南大学|湖大|岳麓书院|爱晚亭|融合|校园/.test(question)) {
     return `核心矛盾：${place}游客流线与师生日常流线相挤。先从校园—山脚分流与共享切入，可以吗？`;
   }
@@ -234,7 +235,7 @@ export async function diagnosePM(
   }
   if (!personal) return fallbackDiagnosis(normalizedQuestion, normalizedPlaces, role, context);
   try {
-    const system = `你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。只返回一个合法 JSON 对象，不要 Markdown、注释或额外文字。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择 2 到 3 个 ID。clarifyQuestion 是前台第一屏文案，必须极度凝练，总长不超过65个中文字符，严格两句。第一句点破带真实山名、地标、人群或流线的核心空间矛盾，第二句只提出一个 PM 推荐切口并以“可以吗？”收尾，禁止分类清单、学术套话和多个问题。
+    const system = `你是湘江2035项目的设计PM总监。请把用户问题转成真实可执行的研究决策。只返回一个合法 JSON 对象，不要 Markdown、注释或额外文字。不要使用空泛的追问，不要把事实和建议混在一起。方向必须彼此差异明显，方法必须从给定方法库中选择 2 到 3 个 ID。clarifyQuestion 是前台第一屏文案，必须极度凝练，总长不超过88个中文字符，保持一到两句。第一句点破带真实山名、地标、人群或流线的核心空间矛盾，最后只提出一个 PM 推荐切口并以“可以吗？”收尾，禁止分类清单、学术套话和多个问题。
 
 JSON 必须严格符合以下结构和类型约束：
 {

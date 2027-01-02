@@ -12,6 +12,7 @@ export type PMGraphOptions = {
   onHistory: () => void;
   onRun: (id: string) => void;
   onClose?: () => void;
+  onError?: () => void;
 };
 
 /** Native PM shell. The graph is a compact DAG with an SVG edge layer and HTML cards. */
@@ -207,7 +208,7 @@ export function mountPMGraph(options: PMGraphOptions) {
     if (value.type === "pm_reflect") { markNode("PM 反思审查", value.reflection.decision === "complete_task" ? "done" : "active"); setStatus(value.reflection.decision === "complete_task" ? "研究完成" : "需要深化研究", "active"); showDetail("PM 反思审查", `<p>${escapeHTML(value.reflection.reason)}</p><p>补充检索：${escapeHTML((value.reflection.followUpQueries || []).join("、") || "无")}</p>`); return; }
     if (value.type === "return_dispatch") { setStatus("↻ 返回调度 · 深化研究", "active"); graph.classList.add("pm-return-loop"); requestAnimationFrame(drawEdges); return; }
     if (value.type === "complete") { directions.hidden = true; alternate.hidden = true; locked.hidden = !directionLocked; markNode("PM 反思审查", "done"); markNode("最终成果", "done"); reportHost.hidden = false; setStatus("研究完成", "done"); stopTimer(); options.onReport(value.report); return; }
-    if (value.type === "error") { stopTimer(); setStatus(value.message || "研究失败", "warn"); }
+    if (value.type === "error") { stopTimer(); options.onError?.(); setStatus(value.message || "研究失败", "warn"); }
   };
   const report = (value: PMReport) => { directions.hidden = true; alternate.hidden = true; locked.hidden = !directionLocked; markNode("PM 反思审查", "done"); markNode("最终成果", "done"); reportHost.hidden = false; setStatus("研究完成", "done"); stopTimer(); options.onReport(value); };
   const replay = (value: PMReport) => report(value);
@@ -219,7 +220,7 @@ export function mountPMGraph(options: PMGraphOptions) {
     replays.innerHTML = history + curated;
     replays.hidden = false;
   };
-  const error = (message: string) => { setStatus(message, "warn"); showDetail("研究请求失败", `<p>${escapeHTML(message)}</p>`); };
+  const error = (message: string) => { options.onError?.(); setStatus(message, "warn"); showDetail("研究请求失败", `<p>${escapeHTML(message)}</p>`); };
   const reportElements = () => ({ sidehead: panel.querySelector<HTMLElement>("[data-pm-report-head]")!, scroll: panel.querySelector<HTMLElement>("[data-pm-report-scroll]")!, bottom: panel.querySelector<HTMLElement>("[data-pm-report-bottom]")! });
   return { panel, reset, setBusy, diagnosis: setDiagnosis, event, report, error, replay, setHistory, reportElements, getDiagnosis: () => diagnosis, getQuestion: () => lastQuestion, isBusy: () => busy };
 }

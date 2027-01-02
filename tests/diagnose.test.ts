@@ -73,6 +73,35 @@ describe("设计 PM 诊断器", () => {
     expect(userPrompt).not.toContain("elevationMeanMeters");
   });
 
+  it("保留 66–88 字且带真实地标的模型追问", async () => {
+    const clarifyQuestion = "岳麓山核心矛盾在东方红广场—岳麓书院—爱晚亭游客流线与湖南大学师生日常交错并在高峰时段反复挤压，我们优先从山脚共享分流机制切入可以吗？";
+    expect(Array.from(clarifyQuestion).length).toBeGreaterThan(65);
+    vi.mocked(complete).mockResolvedValue({
+      answer: JSON.stringify({
+        userIntent: "建立校园与山体之间的日常公共联系",
+        coreTensionAndAssumptions: "游客流线与校园日常交错",
+        needsClarification: true,
+        clarifyQuestion,
+        directions: [
+          { id: "daily", label: "日常流线", rationale: "从日常路线切入", reframedGoal: "改善师生与山体的日常联系" },
+          { id: "heritage", label: "文脉机制", rationale: "从书院文脉切入", reframedGoal: "把会讲转为公共机制" },
+          { id: "service", label: "服务试点", rationale: "从一段旅程验证", reframedGoal: "完成一个可观察的服务试点" },
+        ],
+        methodDecision: {
+          methods: ["discover", "service", "prototype"],
+          whySelected: "分别界定问题、设计服务并快速验证",
+          researchPath: "资料核验到节点试点",
+          depth: "空间与服务系统设计",
+          stopCriteria: "节点有证据和反馈指标",
+        },
+      }),
+      tokens: undefined,
+    });
+    const result = await diagnosePM({ question: "岳麓山如何和湖南大学更深的融合？", places: ["岳麓山"], personal: model });
+    expect(result.fallbackUsed).toBe(false);
+    expect(result.clarifyQuestion).toBe(clarifyQuestion.normalize("NFKC"));
+  });
+
   it("模型返回不合规 JSON 时明确标记本地回退", async () => {
     vi.mocked(complete).mockResolvedValue({ answer: "{\"directions\": []}", tokens: undefined });
     const result = await diagnosePM({ question: "岳麓山如何和湖南大学更深的融合？", places: ["岳麓山"], personal: model });

@@ -36,6 +36,8 @@ type Options = {
   places?: string[];
 };
 type Anchor = { obj: T.Vector3; a: HTMLButtonElement; id: string | number; kind: string };
+export type PulseMode = "working" | "waiting" | "idle";
+export type PulseState = { active: boolean; mode?: PulseMode; hills?: string[] };
 import { decodeBytes as bytes } from "./city";
 export function mount(el: HTMLElement, select: (id: string | number) => void) {
   const canvas = el.querySelector("canvas")!,
@@ -81,6 +83,19 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
     anchors: Anchor[] = [],
     blocks: T.Group[] = [];
   let foundation: (x: number, z: number) => number;
+  const pulseCenters = Array.from({ length: 11 }, () => new T.Vector2());
+  let pulseActive = false,
+    pulseMode: PulseMode = "idle",
+    pulseHills: string[] = [],
+    pulseValue = 0,
+    pulseTime = 0,
+    pulseLast = performance.now(),
+    pulseTransitionFrom = 0,
+    pulseTransitionElapsed = 0,
+    pulseTransitionDuration = 0.65,
+    pulseRaf = 0;
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const reduced = () => Boolean(reducedMotion?.matches);
   let buildings = true,
     places: string[] = [],
     rawCity: Float32Array | undefined,
@@ -116,7 +131,7 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
   );
   const vtx = `attribute float river;varying vec3 p,n;varying float m;varying vec2 tex;void main(){p=position;n=normal;tex=uv;m=river;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`;
   const frag = `varying vec3 p,n;varying float m;varying vec2 tex;
- uniform float day,overview,shadows,scan,scanTime; uniform vec2 scanAt; uniform sampler2D contact;uniform bool picking;
+ uniform float day,overview,shadows,scan,scanTime,scanCount; uniform vec2 scanAt; uniform vec2 scanCenters[11]; uniform sampler2D contact;uniform bool picking;
  float contour(float f){
  float w=max(.0001,fwidth(f));
  return (1.-smoothstep(.08*w,.77*w,abs(fract(f+.5)-.5)))*(1.-smoothstep(.63,1.28,w));
@@ -145,13 +160,93 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
  fade*=1.-smoothstep(.42,.94,length(tex-.5)*1.4);
  c*=1.-.31*shadows*texture2D(contact,tex).r;
  if(scan>0.){
- float r=length(p.xz-scanAt),k=fract(scanTime*.3),R=k*2.9;
- float front=(1.-smoothstep(0.,.2,abs(r-R)))*(1.-k*k)+.22*(1.-smoothstep(0.,.07,abs(r-R+.32)))*(1.-k);
- float glow=scan*front*(.22+1.35*lines)*(1.-smoothstep(.3,.64,m));
- c=mix(c,mix(vec3(.62,.56,1.),vec3(.28,.19,1.),day),clamp(glow,0.,.85));
+ float radiusScale=mix(3.0,3.6,overview), glow=0.;
+ if(scanCount>.5){
+   for(int i=0;i<11;i++){
+     if(float(i)>=scanCount) continue;
+     float k=fract(scanTime/1.7+float(i)*.13),R=k*radiusScale,r=length(p.xz-scanCenters[i]);
+     float front=exp(-pow((r-R)/mix(.075,.11,overview),2.));
+     float tail=.32*exp(-pow((r-R+.28)/.32,2.));
+     glow+=front*(1.-k*.2)+tail*(1.-k);
+   }
+ } else {
+   float k=fract(scanTime/1.7),R=k*radiusScale,r=length(p.xz-scanAt);
+   glow=exp(-pow((r-R)/mix(.075,.11,overview),2.))*(1.-k*.2)+.32*exp(-pow((r-R+.28)/.32,2.))*(1.-k);
+ }
+ float waterMask=1.-smoothstep(.28,.62,m);
+ float breath=.5+.5*sin(scanTime*2.3+p.x*2.1+p.z*1.7);
+ float ridge=lines*(.35+.35*breath);
+ float edgeGlow=glow*(.35+1.55*lines+.35*edge)+.22*ridge;
+ vec3 pulseColor=mix(vec3(.56,.64,1.0),vec3(.28,.19,1.0),day);
+ c+=pulseColor*scan*clamp(edgeGlow*waterMask,0.,1.0);
  }
  gl_FragColor=picking?vec4(0.,0.,0.,1.):vec4(c,fade);
  }`;
+  const pulseKeys = (requested?: string[]) => {
+    const values = (requested || []).map((name) => resolveAtlasMountainKey(name)).filter((key) => !!tiles[key]);
+    if (values.length) return [...new Set(values)].slice(0, 11);
+    return current === "all" ? Object.keys(tiles).slice(0, 11) : current && tiles[current] ? [current] : [];
+  };
+  const updatePulseCenters = () => {
+    pulseCenters.forEach((center) => center.set(0, 0));
+    const area = areas[current];
+    if (!area) return;
+    const keys = pulseKeys(pulseHills);
+    keys.forEach((key, index) => {
+      const tile = tiles[key];
+      pulseCenters[index].set(tile.point[0] - area.x, tile.point[1] - area.z);
+    });
+  };
+  const applyPulseUniforms = () => {
+    if (!land) return;
+    const u = land.material.uniforms;
+    u.scan.value = pulseValue;
+    u.scanTime.value = pulseTime;
+    u.scanCount.value = pulseValue > 0.0001 ? Math.min(11, pulseKeys(pulseHills).length) : 0;
+    u.scanCenters.value = pulseCenters;
+  };
+  const pulseTick = (now: number) => {
+    pulseRaf = 0;
+    const dt = Math.min(0.1, Math.max(0, (now - pulseLast) / 1000));
+    pulseLast = now;
+    const target = pulseActive ? (pulseMode === "waiting" ? 0.48 : 1) : 0;
+    if (reduced()) {
+      pulseValue = target;
+      pulseTime = 0;
+    } else {
+      pulseTransitionElapsed = Math.min(pulseTransitionDuration, pulseTransitionElapsed + dt);
+      const progress = pulseTransitionDuration > 0 ? pulseTransitionElapsed / pulseTransitionDuration : 1;
+      const eased = progress * progress * (3 - 2 * progress);
+      pulseValue = pulseTransitionFrom + (target - pulseTransitionFrom) * eased;
+      pulseTime += dt * (pulseMode === "waiting" ? 0.55 : 1);
+    }
+    applyPulseUniforms();
+    draw();
+    if (!reduced() && (pulseActive || pulseValue > 0.0005)) {
+      pulseRaf = requestAnimationFrame(pulseTick);
+    } else if (pulseValue <= 0.0005) {
+      pulseValue = 0;
+      applyPulseUniforms();
+    }
+  };
+  const setPulse = (state: PulseState) => {
+    pulseActive = !!state.active;
+    pulseMode = state.mode || (pulseActive ? "working" : "idle");
+    pulseHills = pulseKeys(state.hills);
+    updatePulseCenters();
+    if (reduced()) {
+      pulseValue = pulseActive ? (pulseMode === "waiting" ? 0.48 : 1) : 0;
+      pulseTime = 0;
+      applyPulseUniforms();
+      draw();
+      return;
+    }
+    pulseTransitionFrom = pulseValue;
+    pulseTransitionElapsed = 0;
+    pulseTransitionDuration = pulseActive ? 0.4 : 0.65;
+    pulseLast = performance.now();
+    if (!pulseRaf) pulseRaf = requestAnimationFrame(pulseTick);
+  };
   function dispose(obj: T.Scene) {
     obj.traverse((o) => {
       if (o instanceof T.Mesh || o instanceof T.Line) {
@@ -265,7 +360,9 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
           overview: { value: home ? 1 : 0 },
           scan: { value: 0 },
           scanTime: { value: 0 },
+          scanCount: { value: 0 },
           scanAt: { value: new T.Vector2() },
+          scanCenters: { value: pulseCenters },
         },
         vertexShader: vtx,
         fragmentShader: frag,
@@ -277,6 +374,8 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
     land.renderOrder = -20;
     land.layers.enable(1);
     scene.add(land);
+    updatePulseCenters();
+    applyPulseUniforms();
     network = new T.Group();
     scene.add(network);
     if (home && d.roads) {
@@ -696,6 +795,7 @@ export function mount(el: HTMLElement, select: (id: string | number) => void) {
     research,
     analysis,
     design,
+    pulse: setPulse,
     snapshot: (): Viewpoint => ({
       position: camera.position.toArray(),
       target: ctrl.target.toArray(),

@@ -575,7 +575,7 @@ const portal = ATLAS_CONNECTED
 // The native PM surface lives inside the atlas shell. It shares the existing
 // dark theme, map camera and right-hand report rail instead of opening a second
 // page or iframe.
-let pmContext: { question: string; places: string[]; role: string; diagnosis?: PMDiagnosis } | undefined;
+let pmContext: { question: string; places: string[]; role: string; placeKeys: string[]; diagnosis?: PMDiagnosis } | undefined;
 const placeId = (name: string) => all.find((key) => tiles[key].name === name) || all.find((key) => name.includes(tiles[key].name));
 const showPMLayout = (layout: PMSpatialLayout) => {
   const id = placeId(layout.mountain);
@@ -603,9 +603,13 @@ $("#map").addEventListener("designpick", (event) => {
 const pmGraph = mountPMGraph({
   onDirection: (directionId, customAnswer) => {
     const diagnosis = pmContext?.diagnosis || pmGraph.getDiagnosis();
-    if (pmContext && diagnosis) void pmClient.runDirection(pmContext.question, pmContext.places, pmContext.role, diagnosis, directionId, customAnswer);
+    if (pmContext && diagnosis) {
+      view.pulse({ active: true, mode: "working", hills: pmContext.placeKeys });
+      void pmClient.runDirection(pmContext.question, pmContext.places, pmContext.role, diagnosis, directionId, customAnswer);
+    }
   },
   onReport: (report) => {
+    view.pulse({ active: false, mode: "idle" });
     reportView.render(report);
     const first = report.spatialLayout?.[0];
     if (first) showPMLayout(first);
@@ -616,6 +620,7 @@ const pmGraph = mountPMGraph({
   onReplay: (file) => {
     pmClient.stop();
     pmGraph.reset();
+    view.pulse({ active: false, mode: "idle" });
     pmGraph.panel.hidden = false;
     root.classList.add("pm-active", "studying");
     root.dataset.screen = "2";
@@ -625,6 +630,7 @@ const pmGraph = mountPMGraph({
     void pmClient.replay(file);
   },
   onClose: () => closePM(),
+  onError: () => view.pulse({ active: false, mode: "idle" }),
   onHistory: () => { void openPMHistory(); },
   onRun: (id) => { void openPMRun(id); },
 });
@@ -661,6 +667,7 @@ const openPMHistory = async () => {
 };
 const openPMRun = async (id: string) => {
   pmClient.stop();
+  view.pulse({ active: false, mode: "idle" });
   pmGraph.panel.hidden = false;
   root.classList.add("studying", "pm-active");
   root.dataset.screen = "2";
@@ -677,33 +684,48 @@ const startPM = (value: string, selectedPlaces: string[], role: string) => {
   // that list for both the camera and the PM request.
   const mentionedIds = namedHills(questionText, tiles);
   const selectedIds = selectedPlaces.map((name) => placeId(name)).filter((id): id is string => !!id);
-  const ids = mentionedIds.length ? mentionedIds : selectedIds.length ? selectedIds : ["eyang"];
+  // `eyang` is the atlas's illustrative home placeholder. A generic comparison
+  // question must fan out to the full candidate set instead of silently
+  // inheriting that placeholder as its only research mountain.
+  const placeholderOnly = selectedIds.length === 1 && selectedIds[0] === "eyang" && !mentionedIds.length;
+  const ids = mentionedIds.length
+    ? mentionedIds
+    : selectedIds.length > 0 && !placeholderOnly
+      ? selectedIds
+      : all;
   const names = ids.map((id) => tiles[id].name);
   selectHills(ids);
   pmClient.stop();
   pmGraph.reset();
   view.design.clear();
   view.research.clear();
-  pmContext = { question: questionText, places: names, role };
+  pmContext = { question: questionText, places: names, role, placeKeys: ids };
   pmGraph.panel.hidden = false;
   root.classList.add("studying", "pm-active");
   root.dataset.screen = "2";
   root.dataset.local = "1";
   $("#home").hidden = true;
   $("#tooltip").hidden = true;
-  const first = placeId(names[0]);
-  if (first) {
-    view.set(first, 1);
-    $("#place").textContent = names[0];
+  const multi = ids.length > 1;
+  const focusKey = multi ? "all" : ids[0];
+  if (focusKey) {
+    view.set(focusKey, 1);
+    $("#place").textContent = multi ? "湘江全域" : names[0];
     $("#credit").textContent = "Copernicus";
   }
+  view.pulse({ active: true, mode: "working", hills: ids });
   maptools();
   void pmClient.run(questionText, names, role).then(() => {
-    if (pmGraph.getDiagnosis()) pmContext!.diagnosis = pmGraph.getDiagnosis();
+    const diagnosis = pmGraph.getDiagnosis();
+    if (diagnosis) {
+      pmContext!.diagnosis = diagnosis;
+      if (diagnosis.needsClarification) view.pulse({ active: true, mode: "waiting", hills: ids });
+    }
   });
 };
 function closePM() {
   pmClient.stop();
+  view.pulse({ active: false, mode: "idle" });
   pmGraph.reset();
   view.design.clear();
   view.research.clear();
