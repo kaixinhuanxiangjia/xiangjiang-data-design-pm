@@ -73,6 +73,9 @@ export function parsePMNdjson(chunk: string, carry = "") {
   return { events, remainder };
 }
 
+export type PMRunSummary = { id: string; createdAt: string; question: string; places: string[]; eventCount: number; complete: boolean };
+export type PMRunEnvelope = { id: string; createdAt: string; question: string; places: string[]; diagnosis?: PMDiagnosis; report?: PMReport; events?: PMEvent[] };
+
 export type PMClientOptions = {
   graph: { reset: () => void; diagnosis: (value: PMDiagnosis) => void; event: (value: PMEvent) => void; report: (value: PMReport) => void; error: (value: string) => void; replay: (value: PMReport) => void };
   setBusy: (busy: boolean) => void;
@@ -92,19 +95,18 @@ async function post(payload: Record<string, unknown>, signal?: AbortSignal) {
 
 export function mountPMClient(options: PMClientOptions) {
   let activeController: AbortController | undefined;
+  const begin = () => { activeController?.abort(); activeController = new AbortController(); return activeController.signal; };
   const stop = () => activeController?.abort();
   const diagnose = async (question: string, places: string[], role: string) => {
-    activeController?.abort();
-    activeController = new AbortController();
-    const response = await post({ action: "pm-diagnose", question, places, role }, activeController.signal);
+    const signal = begin();
+    const response = await post({ action: "pm-diagnose", question, places, role }, signal);
     const value = (await response.json()) as { diagnosis?: PMDiagnosis };
     if (!value.diagnosis) throw new Error("诊断响应缺少 diagnosis");
     return value.diagnosis;
   };
   const execute = async (question: string, places: string[], role: string, diagnosis: PMDiagnosis, directionId: string) => {
-    activeController?.abort();
-    activeController = new AbortController();
-    const response = await post({ action: "pm-execute", question, places, role, diagnosis, directionId }, activeController.signal);
+    const signal = begin();
+    const response = await post({ action: "pm-execute", question, places, role, diagnosis, directionId }, signal);
     if (!response.body) throw new Error("研究响应没有流");
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -128,18 +130,45 @@ export function mountPMClient(options: PMClientOptions) {
       const diagnosis = await diagnose(question, places, role);
       options.graph.diagnosis(diagnosis);
       if (!diagnosis.directions.length) throw new Error("诊断没有给出研究方向");
-      await execute(question, places, role, diagnosis, diagnosis.directions[0].id);
+      // Clarifying questions are a real gate. The user must choose a direction
+      // or submit a custom answer before execution starts.
+      if (!diagnosis.needsClarification) {
+        await execute(question, places, role, diagnosis, diagnosis.directions[0].id);
+      }
     } catch (error) {
       if ((error as Error)?.name !== "AbortError") options.graph.error(error instanceof Error ? error.message : "研究请求失败");
     } finally {
       options.setBusy(false);
     }
   };
-  const runDirection = async (question: string, places: string[], role: string, diagnosis: PMDiagnosis, directionId: string) => {
+  const runDirection = async (question: string, places: string[], role: string, diagnosis: PMDiagnosis, directionId: string, customAnswer = "") => {
     options.setBusy(true);
-    try { await execute(question, places, role, diagnosis, directionId); }
+    const enrichedQuestion = customAnswer ? `${question}\n用户对主动追问的补充：${customAnswer}` : question;
+    try { await execute(enrichedQuestion, places, role, diagnosis, directionId); }
     catch (error) { if ((error as Error)?.name !== "AbortError") options.graph.error(error instanceof Error ? error.message : "研究请求失败"); }
     finally { options.setBusy(false); }
+  };
+  const listRuns = async (limit = 50) => {
+    const signal = begin();
+    const response = await post({ action: "pm-runs", limit }, signal);
+    const value = (await response.json()) as { runs?: PMRunSummary[] };
+    return Array.isArray(value.runs) ? value.runs : [];
+  };
+  const loadRun = async (id: string) => {
+    options.setBusy(true);
+    try {
+      const signal = begin();
+      const response = await post({ action: "pm-run", id }, signal);
+      const value = (await response.json()) as PMRunEnvelope;
+      options.graph.reset();
+      if (value.diagnosis) options.graph.diagnosis(value.diagnosis);
+      if (Array.isArray(value.events)) value.events.forEach((event) => options.graph.event(event));
+      if (value.report) options.graph.replay(value.report);
+      return value;
+    } catch (error) {
+      if ((error as Error)?.name !== "AbortError") options.graph.error(error instanceof Error ? error.message : "历史记录读取失败");
+      return undefined;
+    } finally { options.setBusy(false); }
   };
   const replay = async (file: string) => {
     options.setBusy(true);
@@ -154,5 +183,5 @@ export function mountPMClient(options: PMClientOptions) {
     } catch (error) { options.graph.error(error instanceof Error ? error.message : "轨迹读取失败"); }
     finally { options.setBusy(false); }
   };
-  return { run, runDirection, replay, stop };
+  return { run, runDirection, replay, listRuns, loadRun, stop };
 }

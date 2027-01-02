@@ -1,6 +1,7 @@
 import type { PMReport, PMSpatialLayout } from "./pm-client";
 
-const esc = (value: unknown) => String(value ?? "").replace(/[&<>\"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char] || char);
+const humanize = (value: unknown) => String(value ?? "").replaceAll("complete_task", "完成任务").replaceAll("continue_research", "继续研究").replaceAll("reframe_problem", "重构问题");
+const esc = (value: unknown) => humanize(value).replace(/[&<>\"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char] || char);
 const evidenceMark = (text: string) => text.replace(/\[(E\d+)\]/g, '<button class="pm-evidence-chip" data-evidence="$1">[$1]</button>');
 
 export type PMReportViewOptions = {

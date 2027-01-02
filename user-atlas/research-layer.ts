@@ -120,7 +120,7 @@ export function researchLayer(
     const span = Math.max(camera.right - camera.left, 0.1),
       h = camera.top - camera.bottom;
     const mobile = el.clientWidth <= 760;
-    const occupied = document.querySelector("#portal")?.getBoundingClientRect();
+    const occupied = document.querySelector<HTMLElement>("#pm-graph-panel:not([hidden]), #portal")?.getBoundingClientRect();
     const fraction = mobile
       ? Math.min(0.68, Math.max(busy ? 0.5 : 0, (occupied?.height || 0) / el.clientHeight))
       : Math.min(0.46, (occupied?.width || 0) / el.clientWidth);

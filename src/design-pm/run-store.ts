@@ -34,7 +34,7 @@ export function listPMRuns(limit = 50) {
       const id = entry.name.slice(0, -5);
       try {
         const run = JSON.parse(readFileSync(join(dir, entry.name), "utf8")) as PMRunEnvelope;
-        return { id, createdAt: run.createdAt, question: run.question, places: run.places, eventCount: run.events.length, complete: !!run.report };
+        return { id, createdAt: run.createdAt, question: run.question, places: Array.isArray(run.places) ? run.places : [], eventCount: Array.isArray(run.events) ? run.events.length : 0, complete: !!run.report };
       } catch {
         return undefined;
       }
@@ -47,7 +47,8 @@ export function listPMRuns(limit = 50) {
 export function readPMRun(id: string): PMRunEnvelope | undefined {
   if (!safeId(id)) return undefined;
   try {
-    return JSON.parse(readFileSync(join(root(), `${id}.json`), "utf8")) as PMRunEnvelope;
+    const value = JSON.parse(readFileSync(join(root(), `${id}.json`), "utf8")) as PMRunEnvelope;
+    return { ...value, places: Array.isArray(value.places) ? value.places : [], events: Array.isArray(value.events) ? value.events : [] };
   } catch {
     return undefined;
   }

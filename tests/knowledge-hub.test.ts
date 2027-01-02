@@ -32,6 +32,13 @@ describe("knowledge hub", () => {
     expect(result.counts.web).toBe(0);
   });
 
+  it("surfaces cited classical originals without turning them into present-day facts", () => {
+    const excerpts = searchClassics("书院 文脉 古诗", ["岳麓山"], 20).map((item) => item.excerpt).join("\n");
+    expect(excerpts).toContain("玉泉之南麓山殊");
+    expect(excerpts).toContain("成就人才");
+    expect(excerpts).toContain("不能替代");
+  });
+
   it("keeps every formal hill connected to a historical lead and a spatial profile", async () => {
     for (const hill of XIANGJIANG_HILLS) {
       expect(searchClassics("", [hill], 1), hill).toHaveLength(1);

@@ -154,6 +154,19 @@ function isEvent(question: string) {
   return /演唱会|音乐节|活动|演艺|集散|场地/.test(question);
 }
 
+/** Keep model caution visible while avoiding a user-facing refusal that
+ * contradicts the report's conditional ranking. The evidence gaps remain in
+ * the same sentence and in fieldChecks. */
+function normalizeReflectionText(value: string) {
+  return value
+    .replaceAll("不能完成最终选址结论", "当前为条件性排序，补齐证据后确认最终选址")
+    .replaceAll("尚不能给出最终推荐", "可先按条件候选推进核验，再确认最终推荐")
+    .replaceAll("不能给出最终推荐", "可先按条件候选推进核验，再确认最终推荐")
+    .replaceAll("无法形成最终推荐", "当前形成条件性推荐，补齐证据后确认")
+    .replaceAll("无法闭环", "仍需补齐证据闭环")
+    .replaceAll("不能完成推荐", "当前为条件性推荐，补齐证据后确认");
+}
+
 /** Build a small DAG from the question rather than dispatching every available role. */
 export function buildOrchestrationPlan(input: OrchestrationInput): PMPlan {
   const question = q(input.question);
@@ -404,9 +417,12 @@ async function runTask(task: PMTask, input: OrchestrationInput, profiles: Mounta
   let choices: DesignNodeChoice[] = [];
   if (input.personal && (deduped.length || upstream.length || task.group === "设计")) {
     try {
+      const culturalWriting = isCulture(input.question)
+        ? "议题涉及文化或场所体验时，必须从输入证据中自然引用1到3处确切的古典文献、方志、碑刻或古诗文原句（只引用证据中已有的原文，不得凭记忆杜撰），并说明古人山水空间格局如何转译为2035当代公共设计机制。正文只保留史料依据、当代数据和设计主张，不要在每段反复刷‘待核’，需要现场核验的事项统一留到最终fieldChecks。"
+        : "正文只保留证据依据、当代数据和设计主张，需要现场核验的事项集中交给终稿fieldChecks。";
       const system = task.group === "设计"
-        ? "你是设计岗位负责人。必须基于上游岗位稿件、证据和真实候选锚点推进方案，严禁另造坐标或地点。只返回一个合法JSON，结构为 {draft:string, selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}。selectedAnchors必须从候选锚点中选择2到5个，name、program、basis必须针对当前问题写出专属内容，不能使用模板套话。draft限900个中文字符，写成紧凑自然段，不要Markdown标题、表格或免责声明，引用使用[E编号]。证据分级叙事要求是：官方/法规/实测可直接陈述，历史方志/文献需明确史料来源，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。整个JSON控制在1800 token内。"
-        : "你是设计 PM 专业岗位。必须基于上游岗位的完整稿件继续分析，不得各写各的。只依据给定证据写可执行中文工作稿，引用使用[E编号]。不得编造坐标、法规、容量、山体名称或事实。未核实内容标注‘待核’。官方/法规/实测可直接陈述，非官方/公众号与民间分享需使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’。";
+        ? "你是设计岗位负责人。必须基于上游岗位稿件、证据和真实候选锚点推进方案，严禁另造坐标或地点。只返回一个合法JSON，结构为 {draft:string, selectedAnchors:[{anchorId:string,name:string,program:string,basis:string}]}。selectedAnchors必须从候选锚点中选择2到5个，name、program、basis必须针对当前问题写出专属内容，不能使用模板套话。draft限900个中文字符，写成紧凑自然段，不要Markdown标题、表格或免责声明，引用使用[E编号]。证据分级叙事要求是：官方/法规/实测可直接陈述，历史方志/文献需明确史料来源，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。" + culturalWriting + "整个JSON控制在1800 token内。"
+        : "你是设计 PM 专业岗位。必须基于上游岗位的完整稿件继续分析，不得各写各的。只依据给定证据写可执行中文工作稿，引用使用[E编号]。不得编造坐标、法规、容量、山体名称或事实。未核实内容不要在正文反复堆叠‘待核’，请把现场核验事项交给终稿fieldChecks。官方/法规/实测可直接陈述，非官方/公众号与民间分享需使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’。" + culturalWriting;
       const result = await complete(
         { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(3000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } },
         system,
@@ -489,18 +505,35 @@ export async function reflectWithModel(results: PMTaskResult[], input: Orchestra
   if (!input.personal) return local;
   const summaries = results.map((result) => ({ role: result.task.role, group: result.task.group, draft: result.draft.slice(0, 3500), risks: result.risks ?? [], evidence: result.evidence.slice(0, 12).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt, credibility: item.credibility })) }));
   const system = "你是设计PM终审者。审查所有岗位稿件，检查关键假设冲突、外部动态缺口、法规/交通/生态矛盾和真实空间选点。只返回JSON，结构为 {decision:\"continue_research\"|\"reframe_problem\"|\"complete_task\",reason:string,missingEvidence:string[],followUpQueries:string[],reframe?:string}。只有证据闭环且没有重大冲突时才能complete_task。若需要补证，followUpQueries必须是针对本题的精准搜索词。审查时区分证据等级，非官方/公众号与民间分享只能作为体验线索，地方传说只能作为文化背景。";
+  const payload = JSON.stringify({ question: input.question, goal: input.goal, results: summaries });
   try {
-    const result = await complete(input.personal, system, JSON.stringify({ question: input.question, goal: input.goal, results: summaries }), signal);
-    const parsed = extractJson(result.answer) as Record<string, unknown>;
+    const modelPersonal = { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(1800, input.personal.options?.maxTokens ?? 2200), temperature: 0 } };
+    const result = await complete(modelPersonal, system, payload, signal);
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = extractJson(result.answer) as Record<string, unknown>;
+    } catch {
+      // DeepSeek can occasionally answer the review in prose even with the JSON
+      // instruction. Repair it with a second real model call instead of falling
+      // back to local heuristics or silently labelling a fake decision as model
+      // generated.
+      const repaired = await complete(
+        modelPersonal,
+        "上一条反思没有返回可解析 JSON。请只输出一个完整 JSON 对象，首字符为 {，末字符为 }，不要 Markdown 或解释。结构严格为 {decision:\"continue_research\"|\"reframe_problem\"|\"complete_task\",reason:string,missingEvidence:string[],followUpQueries:string[],reframe?:string}。decision 必须是三个枚举之一，数组可以为空。",
+        payload,
+        signal,
+      );
+      parsed = extractJson(repaired.answer) as Record<string, unknown>;
+    }
     if (parsed.decision !== "continue_research" && parsed.decision !== "reframe_problem" && parsed.decision !== "complete_task") throw new Error("PM反思模型未返回有效决策");
     if (!Array.isArray(parsed.missingEvidence) || !Array.isArray(parsed.followUpQueries) || typeof parsed.reason !== "string") throw new Error("PM反思模型返回字段不完整");
     const decision = parsed.decision;
     return {
       decision,
-      reason: typeof parsed.reason === "string" && parsed.reason.trim() ? parsed.reason.slice(0, 1200) : local.reason,
+      reason: typeof parsed.reason === "string" && parsed.reason.trim() ? normalizeReflectionText(parsed.reason.slice(0, 1200)) : local.reason,
       missingEvidence: Array.isArray(parsed.missingEvidence) ? parsed.missingEvidence.filter((item): item is string => typeof item === "string").map((item) => item.slice(0, 200)).slice(0, 8) : local.missingEvidence,
       followUpQueries: Array.isArray(parsed.followUpQueries) ? parsed.followUpQueries.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.slice(0, 240)).slice(0, 8) : local.followUpQueries,
-      reframe: typeof parsed.reframe === "string" && parsed.reframe.trim() ? parsed.reframe.slice(0, 600) : undefined,
+      reframe: typeof parsed.reframe === "string" && parsed.reframe.trim() ? normalizeReflectionText(parsed.reframe.slice(0, 600)) : undefined,
       modelGenerated: true,
     };
   } catch (error) {
@@ -560,7 +593,10 @@ export async function synthesizeReportWithModel(plan: PMPlan, results: PMTaskRes
     evidence: evidence.slice(0, 80).map((item) => ({ id: item.id, title: item.title, excerpt: item.excerpt.slice(0, 600), hill: item.hill, sourceType: item.sourceType, credibility: item.credibility })),
     spatialLayouts: fallback.spatialLayout,
   };
-  const system = "你是湘江2035项目的设计PM总编。把岗位成果、史料、联网报道和GIS证据统稿成专业研报。只返回一个合法JSON，不要Markdown、标题符号、表格或解释。结构必须是 {title:string,executiveSummary:string,sections:[{title:string,text:string,evidenceIds:string[]}],pmReflectionSummary:string,fieldChecks:string[]}。sections必须恰好3到5个主题鲜明的部分，fieldChecks必须有3到4条。executiveSummary不超过700个中文字符，每个section正文不超过900个中文字符。正文要自然分段和分点，句末用真实[E编号]引用，不能直接拼接岗位原始标题或宽表格。官方/法规/实测可直接笃定陈述，历史方志/文献说明出处，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。选址题必须综合平缓地形、轨道与道路万人疏散能力、既有文旅硬化场地、保护红线、生态声学和法规前置条件，必须在摘要中明确写出第一梯队、第二梯队和不推荐梯队及理由。大王山具备地铁3号线、云巴和湘江欢乐城/电影小镇等成熟文旅片区条件时，应明确将其列为大型演艺首选第一梯队，同时区分岳麓山核心风景名胜保护约束，以及鹅羊山/秀峰山适合中等规模户外活动的定位。即使数据仍需核验，也要给出基于现有证据的暂定排序，不得写‘暂不能给出可靠排序’或回避结论，落地前置核验另列。任何未核实内容标注待核。整个JSON控制在5000 token内。";
+  const culturalSynthesis = isCulture(plan.question)
+    ? "文化、场所精神、游线或公共活动议题必须在正文自然引述1到3处输入证据中已有的古典文献、方志、碑刻或古诗文原句，并清楚解释古今对照：古人的山水空间格局如何转译为2035的公共设计机制。严禁杜撰原文。正文专注史料依据、当代数据和设计主张，不要在每段反复写‘待核’，把所有现场核验事项收敛到fieldChecks。"
+    : "正文专注证据依据、当代数据和设计主张，把现场核验事项收敛到fieldChecks。";
+  const system = "你是湘江2035项目的设计PM总编。把岗位成果、史料、联网报道和GIS证据统稿成专业研报。只返回一个合法JSON，不要Markdown、标题符号、表格或解释。结构必须是 {title:string,executiveSummary:string,sections:[{title:string,text:string,evidenceIds:string[]}],pmReflectionSummary:string,fieldChecks:string[]}。sections必须恰好3到5个主题鲜明的部分，fieldChecks必须有3到4条。executiveSummary不超过700个中文字符，每个section正文不超过900个中文字符。正文要自然分段和分点，句末用真实[E编号]引用，不能直接拼接岗位原始标题或宽表格。官方/法规/实测可直接笃定陈述，历史方志/文献说明出处，非官方/公众号与民间分享使用‘据部分公众号/自媒体文章提及’或‘有市民与学生游记反映’，地方传说使用‘据传’或‘地方相传’。" + culturalSynthesis + "选址题必须综合平缓地形、轨道与道路万人疏散能力、既有文旅硬化场地、保护红线、生态声学和法规前置条件，必须在摘要中明确写出第一梯队、第二梯队和不推荐梯队及理由。大王山具备地铁3号线、云巴和湘江欢乐城/电影小镇等成熟文旅片区条件时，应明确将其列为大型演艺首选第一梯队，同时区分岳麓山核心风景名胜保护约束，以及鹅羊山/秀峰山适合中等规模户外活动的定位。即使数据仍需核验，也要给出基于现有证据的暂定排序，不得写‘暂不能给出可靠排序’或回避结论，落地前置核验另列。整个JSON控制在5000 token内。";
   try {
     const modelPersonal = { ...input.personal, options: { ...input.personal.options, maxTokens: Math.max(6000, input.personal.options?.maxTokens ?? 2200), temperature: 0 } };
     const result = await complete(modelPersonal, system, JSON.stringify(payload), signal);

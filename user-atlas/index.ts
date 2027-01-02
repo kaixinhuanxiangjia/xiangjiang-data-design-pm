@@ -585,16 +585,9 @@ const showPMLayout = (layout: PMSpatialLayout) => {
   $("#place").textContent = layout.mountain;
   $("#credit").textContent = "Copernicus";
 };
-const reportView = mountPMReportView({
-  sidehead: $("#sidehead"),
-  scroll: $("#scroll"),
-  bottom: $("#bottom"),
-  onAnchor: (layout, index) => {
-    showPMLayout(layout);
-    view.focusDesign(index);
-  },
-  onEvidence: (id, item) => dialog("证据 " + id, `<p><b>${safe(item?.credibility || item?.sourceType || "来源摘录")}</b></p><p>${safe(item?.title || "来源摘录")}</p><p>${safe(item?.excerpt || "该证据片段已在终稿中用于支撑判断。")}</p>${item?.url ? `<a href="${safe(item.url)}" target="_blank" rel="noreferrer">打开来源 ↗</a>` : ""}`),
-});
+// The graph callbacks run after both surfaces are mounted.
+// eslint-disable-next-line prefer-const
+let reportView: ReturnType<typeof mountPMReportView>;
 // Native 3D PM pins are the other direction of the report/map link. Selecting
 // one keeps the matching report card visible and highlighted.
 $("#map").addEventListener("designpick", (event) => {
@@ -605,9 +598,9 @@ $("#map").addEventListener("designpick", (event) => {
   if (layout) reportView.selectAnchor(layout, detail.index);
 });
 const pmGraph = mountPMGraph({
-  onDirection: (directionId) => {
+  onDirection: (directionId, customAnswer) => {
     const diagnosis = pmContext?.diagnosis || pmGraph.getDiagnosis();
-    if (pmContext && diagnosis) void pmClient.runDirection(pmContext.question, pmContext.places, pmContext.role, diagnosis, directionId);
+    if (pmContext && diagnosis) void pmClient.runDirection(pmContext.question, pmContext.places, pmContext.role, diagnosis, directionId, customAnswer);
   },
   onReport: (report) => {
     reportView.render(report);
@@ -617,7 +610,28 @@ const pmGraph = mountPMGraph({
     root.classList.add("studying");
   },
   onLayout: (layout) => showPMLayout(layout),
-  onReplay: (file) => { pmGraph.panel.hidden = false; void pmClient.replay(file); },
+  onReplay: (file) => {
+    pmClient.stop();
+    pmGraph.reset();
+    pmGraph.panel.hidden = false;
+    root.classList.add("pm-active", "studying");
+    root.dataset.screen = "2";
+    root.dataset.local = "1";
+    $("#home").hidden = true;
+    $("#tooltip").hidden = true;
+    void pmClient.replay(file);
+  },
+  onClose: () => closePM(),
+  onHistory: () => { void openPMHistory(); },
+  onRun: (id) => { void openPMRun(id); },
+});
+reportView = mountPMReportView({
+  ...pmGraph.reportElements(),
+  onAnchor: (layout, index) => {
+    showPMLayout(layout);
+    view.focusDesign(index);
+  },
+  onEvidence: (id, item) => dialog("证据 " + id, `<p><b>${safe(item?.credibility || item?.sourceType || "来源摘录")}</b></p><p>${safe(item?.title || "来源摘录")}</p><p>${safe(item?.excerpt || "该证据片段已在终稿中用于支撑判断。")}</p>${item?.url ? `<a href="${safe(item.url)}" target="_blank" rel="noreferrer">打开来源 ↗</a>` : ""}`),
 });
 pmGraph.panel.hidden = true;
 const pmClient = mountPMClient({
@@ -628,13 +642,39 @@ const pmClient = mountPMClient({
     input.disabled = busy;
   },
 });
+const openPMHistory = async () => {
+  pmClient.stop();
+  pmGraph.reset();
+  pmGraph.panel.hidden = false;
+  root.classList.add("studying", "pm-active");
+  root.dataset.screen = "2";
+  root.dataset.local = "1";
+  $("#home").hidden = true;
+  $("#tooltip").hidden = true;
+  const items = await pmClient.listRuns().catch(() => []);
+  pmGraph.setHistory(items);
+};
+const openPMRun = async (id: string) => {
+  pmClient.stop();
+  pmGraph.panel.hidden = false;
+  root.classList.add("studying", "pm-active");
+  root.dataset.screen = "2";
+  root.dataset.local = "1";
+  $("#home").hidden = true;
+  $("#tooltip").hidden = true;
+  await pmClient.loadRun(id);
+};
 const startPM = (value: string, selectedPlaces: string[], role: string) => {
   const questionText = value.trim();
   if (!questionText) return;
   const names = selectedPlaces.length ? selectedPlaces : ["鹅羊山"];
+  pmClient.stop();
+  pmGraph.reset();
+  view.design.clear();
+  view.research.clear();
   pmContext = { question: questionText, places: names, role };
   pmGraph.panel.hidden = false;
-  root.classList.add("studying");
+  root.classList.add("studying", "pm-active");
   root.dataset.screen = "2";
   root.dataset.local = "1";
   $("#home").hidden = true;
@@ -650,7 +690,27 @@ const startPM = (value: string, selectedPlaces: string[], role: string) => {
     if (pmGraph.getDiagnosis()) pmContext!.diagnosis = pmGraph.getDiagnosis();
   });
 };
+function closePM() {
+  pmClient.stop();
+  pmGraph.reset();
+  view.design.clear();
+  view.research.clear();
+  pmGraph.panel.hidden = true;
+  pmGraph.panel.classList.remove("pm-fullscreen");
+  root.classList.remove("pm-active", "studying", "pm-running");
+  root.dataset.local = "0";
+  root.dataset.screen = "1";
+  $("#home").hidden = false;
+  $("#tooltip").hidden = true;
+  view.set("all", 1);
+  sync();
+  maptools();
+}
 function act(key: string) {
+  if (key === "mine" || key === "history") {
+    void openPMHistory();
+    return;
+  }
   if (portal?.handle(key)) return;
   if (key.startsWith("pick-")) {
     if (compare) {
@@ -911,6 +971,16 @@ document.addEventListener("submit", (e) => {
   } else ask(($("#follow input") as HTMLInputElement).value);
 });
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && root.classList.contains("pm-active")) {
+    const panel = $("#pm-graph-panel");
+    if (panel?.classList.contains("pm-fullscreen")) {
+      panel.classList.remove("pm-fullscreen");
+      panel.querySelector<HTMLButtonElement>('[data-pm="fullscreen"]')?.setAttribute("aria-label", "全屏查看图谱");
+      return;
+    }
+    closePM();
+    return;
+  }
   if (
     !(e.target instanceof Element) ||
     e.target.matches("input,textarea") ||
@@ -943,5 +1013,5 @@ if (asked) {
     choose(named[0]);
     $("#tooltip").hidden = true;
   }
-  if (portal) portal.handle("start");
+  startPM(input.value, places.map((key) => tiles[key].name), mode);
 } else if (portal && (location.hash === "#design" || location.protocol === "file:")) portal.handle("sketch");
